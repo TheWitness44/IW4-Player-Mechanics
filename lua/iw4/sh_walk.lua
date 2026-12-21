@@ -231,15 +231,19 @@ local function GroundAccel(ps)
     return accel
 end
 
-function Walk.AirMove(ply, ps, input, vel, frametime)
+function Walk.AirMove(ply, ps, input, vel, frametime, ground)
     Walk.Friction(ps, vel, false, frametime)
     local scale = Walk.AirCmdScale(ply, ps, input)
     local dx, dy, length = WishDirection(input, input.forwardmove, input.rightmove)
     input.wishX, input.wishY, input.wishSpeed = dx, dy, length * scale
     Walk.Accelerate(vel, dx, dy, 0, length * scale, ACCEL_AIR, frametime)
+    if ground ~= nil and ground.plane then
+        local vx, vy, vz = IW4.Slide.ClipVelocity(vel.x, vel.y, vel.z, ground.normal.x, ground.normal.y, ground.normal.z)
+        vel:SetUnpacked(vx, vy, vz)
+    end
 end
 
-function Walk.WalkMove(ply, ps, input, wep, vel, origin, gravity, now, frametime)
+function Walk.WalkMove(ply, ps, input, wep, vel, origin, gravity, now, frametime, ground)
     if HasFlag(ps.flags, PMF.JUMPING) then
         Walk.ClearJumpState(ps, vel, origin)
     end
@@ -248,17 +252,27 @@ function Walk.WalkMove(ply, ps, input, wep, vel, origin, gravity, now, frametime
     end
     if Walk.CheckJump(ps, input, now) then
         Walk.JumpStart(ps, vel, origin, gravity, now)
-        Walk.AirMove(ply, ps, input, vel, frametime)
+        Walk.AirMove(ply, ps, input, vel, frametime, nil)
         return true
     end
 
     Walk.Friction(ps, vel, true, frametime)
     local scale = Walk.CmdScale(ply, ps, input, wep, now)
     local dx, dy, length = WishDirection(input, input.forwardmove, input.rightmove)
-    input.wishX, input.wishY, input.wishSpeed = dx, dy, length * scale
-    Walk.Accelerate(vel, dx, dy, 0, length * scale, GroundAccel(ps), frametime)
+    local wishSpeed = length * scale
+    input.wishX, input.wishY, input.wishSpeed = dx, dy, wishSpeed
+    local wx, wy, wz = dx, dy, 0
+    local project = ground ~= nil and ground.plane
+    if project then
+        wx, wy, wz = IW4.Slide.ProjectVelocity(dx, dy, 0, ground.normal.x, ground.normal.y, ground.normal.z)
+    end
+    Walk.Accelerate(vel, wx, wy, wz, wishSpeed, GroundAccel(ps), frametime)
     if HasFlag(ps.flags, PMF.KNOCKBACK) then
         vel.z = vel.z - gravity * frametime
+    end
+    if project then
+        local vx, vy, vz = IW4.Slide.ProjectVelocity(vel.x, vel.y, vel.z, ground.normal.x, ground.normal.y, ground.normal.z)
+        vel:SetUnpacked(vx, vy, vz)
     end
     return false
 end

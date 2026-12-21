@@ -418,15 +418,20 @@ function Anim.BuildBones(ent, count)
     if rig == nil then return end
     local pelvisBase = BaseTranslation(ent, rig.pelvis)
     if pelvisBase == nil then return end
-    local composites = Anim.Composites(ent:GetPos(), entityYaw, viewYaw, pose.control, pelvisBase,
+    local c = pose.control
+    local composites = Anim.Composites(ent:GetPos(), entityYaw, viewYaw, c, pelvisBase,
         BaseTranslation(ent, rig.low), BaseTranslation(ent, rig.up))
+    local skipRoot = c[13] == 0 and c[14] == 0 and c[15] == 0 and c[16] == 0 and c[17] == 0 and c[18] == 0 and entityYaw == viewYaw
     local groups = rig.groups
     for bone = 0, count - 1 do
-        local m = ent:GetBoneMatrix(bone)
-        if m ~= nil then
-            scratchMatrix:Set(composites[(groups[bone] or 0) + 1])
-            scratchMatrix:Mul(m)
-            ent:SetBoneMatrix(bone, scratchMatrix)
+        local group = groups[bone] or 0
+        if group ~= 0 or not skipRoot then
+            local m = ent:GetBoneMatrix(bone)
+            if m ~= nil then
+                scratchMatrix:Set(composites[group + 1])
+                scratchMatrix:Mul(m)
+                ent:SetBoneMatrix(bone, scratchMatrix)
+            end
         end
     end
 end

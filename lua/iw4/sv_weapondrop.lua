@@ -22,6 +22,7 @@ local DEATH_DROP_LIFETIME = 60
 local MAX_DROPPED = 16
 local EVICT_GRACE = 0.05
 local SWAP_RAISE = 2
+local PICKUP_HOLD_TIME = 0.25
 
 local gmodMaxAmmo = GetConVar("gmod_maxammo")
 
@@ -111,6 +112,7 @@ end
 hook.Add("PlayerSpawn", "IW4_WeaponDrop", function(ply)
     ply.IW4DroppedDeathWeapon = nil
     ply.IW4LastDroppable = nil
+    ply.IW4PickupHold = nil
 end)
 
 hook.Add("PlayerSwitchWeapon", "IW4_WeaponDrop", function(ply, _, newWeapon)
@@ -225,8 +227,33 @@ hook.Add("KeyPress", "IW4_WeaponDrop", function(ply, key)
     local target = IW4.UseList.Best(ply)
     if target == nil then return end
     if target.Weapon then
-        Pickup(ply, target.Entity)
+        ply.IW4PickupHold = {Entity = target.Entity, ReadyAt = CurTime() + PICKUP_HOLD_TIME}
     else
         hook.Run("IW4_Use", ply, target)
+    end
+end)
+
+hook.Add("KeyRelease", "IW4_WeaponDrop", function(ply, key)
+    if key == IN_USE then ply.IW4PickupHold = nil end
+end)
+
+hook.Add("PlayerDisconnected", "IW4_WeaponDrop", function(ply)
+    ply.IW4PickupHold = nil
+end)
+
+hook.Add("Think", "IW4_WeaponDropPickupHold", function()
+    local now = CurTime()
+    for _, ply in player_Iterator() do
+        local hold = ply.IW4PickupHold
+        if hold ~= nil then
+            if not ply:Alive() or not ply:KeyDown(IN_USE) or not IsValid(hold.Entity) then
+                ply.IW4PickupHold = nil
+            elseif now >= hold.ReadyAt then
+                ply.IW4PickupHold = nil
+                if WeaponDrop ~= nil and PickupEnabled() and WeaponDrop.UseTarget(ply) == hold.Entity then
+                    Pickup(ply, hold.Entity)
+                end
+            end
+        end
     end
 end)

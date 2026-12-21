@@ -3,7 +3,21 @@ if SERVER then
     return
 end
 
-CreateClientConVar("iw4_mantle_hint", "1", true, false,
+local CurTime = CurTime
+local IsValid = IsValid
+local LocalPlayer = LocalPlayer
+local ScrH = ScrH
+local ScrW = ScrW
+local draw_SimpleText = draw.SimpleText
+local math_floor = math.floor
+local math_max = math.max
+local surface_DrawTexturedRect = surface.DrawTexturedRect
+local surface_GetTextSize = surface.GetTextSize
+local surface_SetDrawColor = surface.SetDrawColor
+local surface_SetFont = surface.SetFont
+local surface_SetMaterial = surface.SetMaterial
+
+local mantleHintCvar = CreateClientConVar("iw4_mantle_hint", "1", true, false,
     "Show the 'Press [jump] to Mantle' prompt when a ledge is climbable.")
 local hintMat = Material("vgui/iw4/hint_mantle.png", "smooth")
 surface.CreateFont("IW4_MantleHint", {
@@ -13,8 +27,9 @@ local KEY_COLOR = Color(255, 209, 0)
 local TEXT_COLOR = Color(255, 255, 255)
 local jumpKey, nextKeyCheck = "SPACE", 0
 local function GetJumpKey()
-    if CurTime() >= nextKeyCheck then
-        nextKeyCheck = CurTime() + 1
+    local now = CurTime()
+    if now >= nextKeyCheck then
+        nextKeyCheck = now + 1
         local k = input.LookupBinding("+jump") or input.LookupBinding("jump")
         jumpKey = k and string.upper(k) or "SPACE"
     end
@@ -22,7 +37,7 @@ local function GetJumpKey()
 end
 
 hook.Add("HUDPaint", "IW4_MantleHint", function()
-    if not GetConVar("iw4_mantle_hint"):GetBool() then return end
+    if not mantleHintCvar:GetBool() then return end
 
     local ply = LocalPlayer()
     if not IsValid(ply) or not ply:Alive() then return end
@@ -31,24 +46,24 @@ hook.Add("HUDPaint", "IW4_MantleHint", function()
     local key = GetJumpKey()
     local pre, mid = "Press ", " to "
 
-    surface.SetFont("IW4_MantleHint")
-    local wPre, th = surface.GetTextSize(pre)
-    local wKey = surface.GetTextSize(key)
-    local wMid = surface.GetTextSize(mid)
-    local iconSize = math.floor(th * 1.45)
-    local gap = math.max(2, math.floor(th * 0.12))
+    surface_SetFont("IW4_MantleHint")
+    local wPre, th = surface_GetTextSize(pre)
+    local wKey = surface_GetTextSize(key)
+    local wMid = surface_GetTextSize(mid)
+    local iconSize = math_floor(th * 1.45)
+    local gap = math_max(2, math_floor(th * 0.12))
     local totalW = wPre + wKey + wMid + gap + iconSize
 
-    local cy = math.floor(ScrH() * 0.84)
-    local x = math.floor(ScrW() * 0.5 - totalW * 0.5)
-    draw.SimpleText(pre, "IW4_MantleHint", x, cy, TEXT_COLOR, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+    local cy = math_floor(ScrH() * 0.84)
+    local x = math_floor(ScrW() * 0.5 - totalW * 0.5)
+    draw_SimpleText(pre, "IW4_MantleHint", x, cy, TEXT_COLOR, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
     x = x + wPre
-    draw.SimpleText(key, "IW4_MantleHint", x, cy, KEY_COLOR, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+    draw_SimpleText(key, "IW4_MantleHint", x, cy, KEY_COLOR, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
     x = x + wKey
-    draw.SimpleText(mid, "IW4_MantleHint", x, cy, TEXT_COLOR, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+    draw_SimpleText(mid, "IW4_MantleHint", x, cy, TEXT_COLOR, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
     x = x + wMid + gap
 
-    surface.SetMaterial(hintMat)
-    surface.SetDrawColor(255, 255, 255, 255)
-    surface.DrawTexturedRect(x, math.floor(cy - iconSize * 0.5), iconSize, iconSize)
+    surface_SetMaterial(hintMat)
+    surface_SetDrawColor(255, 255, 255, 255)
+    surface_DrawTexturedRect(x, math_floor(cy - iconSize * 0.5), iconSize, iconSize)
 end)

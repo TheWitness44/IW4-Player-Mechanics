@@ -38,11 +38,28 @@ local function Dot(ax, ay, az, b)
     return ax * b[1] + ay * b[2] + az * b[3]
 end
 
-local function ClipOver(vx, vy, vz, n)
-    local d = vx * n[1] + vy * n[2] + vz * n[3]
+local function ClipOver(vx, vy, vz, nx, ny, nz)
+    local d = vx * nx + vy * ny + vz * nz
     local backoff = d - math_abs(d) * 0.001000000047497451
-    return vx - n[1] * backoff, vy - n[2] * backoff, vz - n[3] * backoff
+    return vx - nx * backoff, vy - ny * backoff, vz - nz * backoff
 end
+
+Slide.ClipVelocity = ClipOver
+
+local function ProjectVelocity(vx, vy, vz, nx, ny, nz)
+    local xy = vx * vx + vy * vy
+    if math_abs(nz) < 0.001 or xy == 0 then
+        return vx, vy, vz
+    end
+    local projZ = -(nx * vx + ny * vy) / nz
+    local scale = math_sqrt((xy + vz * vz) / (xy + projZ * projZ))
+    if scale < 1 or projZ < 0 or vz > 0 then
+        return vx * scale, vy * scale, projZ * scale
+    end
+    return vx, vy, vz
+end
+
+Slide.ProjectVelocity = ProjectVelocity
 
 local planes = {}
 for i = 1, MAX_PLANES + 1 do planes[i] = {0, 0, 0} end
@@ -60,7 +77,7 @@ function Slide.SlideMove(ply, state, frametime, ground, mins, maxs, gravity)
         vz = (vz + ez) * 0.5
         pz = ez
         if ground ~= nil and ground.plane then
-            vx, vy, vz = ClipOver(vx, vy, vz, {ground.normal.x, ground.normal.y, ground.normal.z})
+            vx, vy, vz = ClipOver(vx, vy, vz, ground.normal.x, ground.normal.y, ground.normal.z)
         end
     end
 
@@ -104,7 +121,7 @@ function Slide.SlideMove(ply, state, frametime, ground, mins, maxs, gravity)
         local repeated = false
         for i = 1, count do
             if Dot(nx, ny, nz, planes[i]) > 0.9990000128746033 then
-                vx, vy, vz = ClipOver(vx, vy, vz, {nx, ny, nz})
+                vx, vy, vz = ClipOver(vx, vy, vz, nx, ny, nz)
                 vx, vy, vz = vx + nx, vy + ny, vz + nz
                 repeated = true
                 break
@@ -123,14 +140,14 @@ function Slide.SlideMove(ply, state, frametime, ground, mins, maxs, gravity)
 
             if dots[order[1]] < 0.1000000014901161 then
                 local first = planes[order[1]]
-                local cx, cy, cz = ClipOver(vx, vy, vz, first)
-                local dx, dy, dz = ClipOver(ex, ey, ez, first)
+                local cx, cy, cz = ClipOver(vx, vy, vz, first[1], first[2], first[3])
+                local dx, dy, dz = ClipOver(ex, ey, ez, first[1], first[2], first[3])
                 local stopped = false
                 for j = 2, count do
                     local plane = planes[order[j]]
                     if Dot(cx, cy, cz, plane) < 0.1000000014901161 then
-                        cx, cy, cz = ClipOver(cx, cy, cz, plane)
-                        dx, dy, dz = ClipOver(dx, dy, dz, plane)
+                        cx, cy, cz = ClipOver(cx, cy, cz, plane[1], plane[2], plane[3])
+                        dx, dy, dz = ClipOver(dx, dy, dz, plane[1], plane[2], plane[3])
                         if Dot(cx, cy, cz, first) < 0 then
                             local rx = first[2] * plane[3] - first[3] * plane[2]
                             local ry = first[3] * plane[1] - first[1] * plane[3]
@@ -243,7 +260,7 @@ function Slide.StepSlideMove(ply, ps, state, frametime, ground, mins, maxs, grav
                 return
             end
             state.x, state.y, state.z = tr.HitPos.x, tr.HitPos.y, tr.HitPos.z
-            state.vx, state.vy, state.vz = ClipOver(state.vx, state.vy, state.vz, {tr.HitNormal.x, tr.HitNormal.y, tr.HitNormal.z})
+            state.vx, state.vy, state.vz = ProjectVelocity(state.vx, state.vy, state.vz, tr.HitNormal.x, tr.HitNormal.y, tr.HitNormal.z)
         end
     end
 
@@ -257,7 +274,7 @@ function Slide.StepSlideMove(ply, ps, state, frametime, ground, mins, maxs, grav
             local tr = Trace(ply, state.x, state.y, state.z, state.x, state.y, state.z - 9, mins, maxs)
             if tr.Fraction < 1 then
                 state.x, state.y, state.z = tr.HitPos.x, tr.HitPos.y, tr.HitPos.z
-                state.vx, state.vy, state.vz = ClipOver(state.vx, state.vy, state.vz, {tr.HitNormal.x, tr.HitNormal.y, tr.HitNormal.z})
+                state.vx, state.vy, state.vz = ClipOver(state.vx, state.vy, state.vz, tr.HitNormal.x, tr.HitNormal.y, tr.HitNormal.z)
             end
         end
     end

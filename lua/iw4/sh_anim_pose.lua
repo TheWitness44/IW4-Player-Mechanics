@@ -323,10 +323,6 @@ function Anim.TurnCheck(pose, now)
     return 0
 end
 
-local function RigKey(ent)
-    return ent:GetModel() .. "#" .. ent:GetBoneCount()
-end
-
 local function BuildRig(ent)
     local rig = {groups = {}}
     for name, boneName in pairs(RIG_BONES) do
@@ -354,13 +350,28 @@ local function BuildRig(ent)
     return rig
 end
 
+local function ResolveRigSlot(ent)
+    local model = ent:GetModel()
+    local bones = ent:GetBoneCount()
+    if ent.IW4RigModel == model and ent.IW4RigBones == bones then
+        return ent.IW4RigKey, ent.IW4Rig
+    end
+    local key = model .. "#" .. bones
+    local rig = rigs[key]
+    ent.IW4RigModel = model
+    ent.IW4RigBones = bones
+    ent.IW4RigKey = key
+    ent.IW4Rig = rig
+    return key, rig
+end
+
 function Anim.CachedRig(ent)
-    return rigs[RigKey(ent)] or nil
+    local _, rig = ResolveRigSlot(ent)
+    return rig or nil
 end
 
 function Anim.Rig(ent)
-    local key = RigKey(ent)
-    local rig = rigs[key]
+    local key, rig = ResolveRigSlot(ent)
     if rig ~= nil then return rig or nil end
     rig = BuildRig(ent)
     if rig == nil and CLIENT then
@@ -371,10 +382,13 @@ function Anim.Rig(ent)
             rig = BuildRig(model)
             model:Remove()
         end
-        rigs[key] = rig or false
+        local stored = rig or false
+        rigs[key] = stored
+        ent.IW4Rig = stored
         return rig
     end
     rigs[key] = rig
+    ent.IW4Rig = rig
     return rig
 end
 
@@ -434,10 +448,12 @@ function Anim.Composites(origin, entityYaw, viewYaw, c, pelvisBase, lowBase, upB
     rootMatrix:Mul(tagMatrix)
     axesMatrix:Set(rootMatrix)
     axesMatrix:SetTranslation(vector_origin)
-    inverseAxes:Set(axesMatrix:GetInverseTR())
+    inverseAxes:Set(axesMatrix)
+    inverseAxes:InvertTR()
     local root = composites[1]
     root:Set(rootMatrix)
-    root:Mul(entityMatrix:GetInverseTR())
+    entityMatrix:InvertTR()
+    root:Mul(entityMatrix)
 
     local pelvis = composites[2]
     Stage(pelvis, root, TransformPoint(root, pelvisBase), c[10], c[11], c[12])

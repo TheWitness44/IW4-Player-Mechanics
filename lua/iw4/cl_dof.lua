@@ -215,7 +215,7 @@ local function Target(name, width, height)
         IMAGE_FORMAT_RGBA8888)
 end
 
-local setup = {key = nil}
+local setup = {width = 0, height = 0}
 
 local function BlurMaterials(prefix, passes, source, pingPong, final)
     local list = {}
@@ -237,8 +237,8 @@ end
 
 local function Setup()
     local width, height = ScrW(), ScrH()
+    if setup.width == width and setup.height == height then return setup end
     local key = width .. "x" .. height
-    if setup.key == key then return setup end
     local quarterW = math_max(bit_rshift(width, QUARTER_SHIFT), 1)
     local quarterH = math_max(bit_rshift(height, QUARTER_SHIFT), 1)
     local prefix = "iw4_dof_" .. SHADER_REV .. "_" .. key

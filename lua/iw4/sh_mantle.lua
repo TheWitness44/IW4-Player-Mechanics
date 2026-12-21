@@ -98,8 +98,10 @@ local startPos, endPos = Vector(), Vector()
 
 local function IgnoreMovers(ent)
     if ent:IsPlayer() or ent:IsNPC() or ent:IsNextBot() then return false end
-    local phys = ent:GetPhysicsObject()
-    if IsValid(phys) and phys:IsMotionEnabled() and ent:GetMoveType() == MOVETYPE_VPHYSICS then return false end
+    if ent:GetMoveType() == MOVETYPE_VPHYSICS then
+        local phys = ent:GetPhysicsObject()
+        if IsValid(phys) and phys:IsMotionEnabled() then return false end
+    end
     return true
 end
 
@@ -118,40 +120,40 @@ local function Box(sx, sy, sz, ex, ey, ez, half, minZ, maxZ)
     return traceResult
 end
 
-local function FindSurface(origin, fx, fy)
+local function FindSurface(origin, fx, fy, debug)
     local radius = DVAR.mantle_check_radius
     local back = HULL.WIDTH - radius
     local reach = DVAR.mantle_check_range + back
     local tr = Box(fx * -back + origin.x, fy * -back + origin.y, origin.z,
         fx * reach + origin.x, fy * reach + origin.y, origin.z, radius, 0, HULL.STAND)
-    if tr.AllSolid or tr.StartSolid then return nil, "wall trace starts solid" end
-    if tr.Fraction == 1 then return nil, "no wall within reach" end
+    if tr.AllSolid or tr.StartSolid then return nil, debug and "wall trace starts solid" or nil end
+    if tr.Fraction == 1 then return nil, debug and "no wall within reach" or nil end
     local dx, dy = -tr.HitNormal.x, -tr.HitNormal.y
     local length = math_sqrt(dx * dx + dy * dy)
-    if length < 0.00009999999747378752 then return nil, "wall normal vertical" end
+    if length < 0.00009999999747378752 then return nil, debug and "wall normal vertical" or nil end
     dx, dy = dx / length, dy / length
     local angle = math_deg(math_acos(math.Clamp(fx * dx + fy * dy, -1, 1)))
     if DVAR.mantle_check_angle < angle then
-        return nil, string.format("wall angle %.1f > %d", angle, DVAR.mantle_check_angle)
+        return nil, debug and string.format("wall angle %.1f > %d", angle, DVAR.mantle_check_angle) or nil
     end
-    return dx, dy, string.format("wall at %.1f normal %s angle %.1f ent %s", tr.Fraction,
-        IW4.Debug.Vec(tr.HitNormal), angle, tostring(tr.Entity))
+    return dx, dy, debug and string.format("wall at %.1f normal %s angle %.1f ent %s", tr.Fraction,
+        IW4.Debug.Vec(tr.HitNormal), angle, tostring(tr.Entity)) or nil
 end
 
-local function FindLedge(origin, dx, dy, height)
+local function FindLedge(origin, dx, dy, height, debug)
     local sx, sy, sz = origin.x, origin.y, origin.z + height
     local ex, ey, ez = dx * 16 + sx, dy * 16 + sy, sz
     local tr = Box(sx, sy, sz, ex, ey, ez, HULL.WIDTH, 0, HULL.PRONE)
-    if tr.StartSolid then return nil, "probe starts solid" end
-    if tr.Fraction < 1 then return nil, string.format("probe blocked at %.2f", tr.Fraction) end
+    if tr.StartSolid then return nil, debug and "probe starts solid" or nil end
+    if tr.Fraction < 1 then return nil, debug and string.format("probe blocked at %.2f", tr.Fraction) or nil end
     local floorZ = origin.z + 18
     tr = Box(ex, ey, ez, ex, ey, floorZ, HULL.WIDTH, 0, HULL.PRONE)
-    if tr.StartSolid then return nil, "drop starts solid" end
-    if tr.Fraction == 1 then return nil, "no top surface above +18" end
-    if tr.HitNormal.z < 0.7 then return nil, string.format("top too steep (n.z %.2f)", tr.HitNormal.z) end
+    if tr.StartSolid then return nil, debug and "drop starts solid" or nil end
+    if tr.Fraction == 1 then return nil, debug and "no top surface above +18" or nil end
+    if tr.HitNormal.z < 0.7 then return nil, debug and string.format("top too steep (n.z %.2f)", tr.HitNormal.z) or nil end
     local lz = tr.Fraction * (floorZ - ez) + ez
     if Box(ex, ey, lz, ex, ey, lz, HULL.WIDTH, 0, HULL.CROUCH).StartSolid then
-        return nil, string.format("no crouch room on top (ledge +%.1f)", lz - origin.z)
+        return nil, debug and string.format("no crouch room on top (ledge +%.1f)", lz - origin.z) or nil
     end
     return ex, ey, lz
 end
@@ -185,33 +187,50 @@ local function Report(ply, ps, input, origin, lines)
         tostring(pressed), table.concat(lines, " | ")))
 end
 
-function Mantle.Check(ply, ps, input, vel, origin, wep)
-    ps.flags = SetFlag(ps.flags, PMF.MANTLE_HINT, false)
-    if not IW4.Setting("iw4_mantle") or HasFlag(ps.flags, PMF.MANTLE) then return false end
+local HINT_PROBE_INTERVAL = 60
+
+function Mantle.Check(ply, ps, input, vel, origin, wep, now)
+    if not IW4.Setting("iw4_mantle") or HasFlag(ps.flags, PMF.MANTLE) then
+        ps.flags = SetFlag(ps.flags, PMF.MANTLE_HINT, false)
+        return false
+    end
     local debug = IW4.Debug.On("mantle")
-    local lines = debug and {} or nil
     if bit_band(ps.flags, PMF.PRONE + PMF.DUCKED) ~= 0 then
+        ps.flags = SetFlag(ps.flags, PMF.MANTLE_HINT, false)
         if debug then
-            lines[1] = "not standing"
-            Report(ply, ps, input, origin, lines)
+            Report(ply, ps, input, origin, {"not standing"})
         end
         return false
     end
 
+    local wantsJump = bit_band(input.buttons, BUTTON.UP) ~= 0
+    local autoMantle = not wantsJump and IW4.HasPerk(ply, "specialty_automantle")
+    if not wantsJump and not autoMantle and not debug and now ~= nil then
+        local lastProbe = ply.IW4MantleProbeAt
+        if lastProbe ~= nil and now >= lastProbe and now - lastProbe < HINT_PROBE_INTERVAL then
+            return false
+        end
+        ply.IW4MantleProbeAt = now
+    end
+
+    ps.flags = SetFlag(ps.flags, PMF.MANTLE_HINT, false)
+    local lines = debug and {} or nil
+
     local fx, fy = input.flatForward.x, input.flatForward.y
-    local dx, dy, surface = FindSurface(origin, fx, fy)
+    local dx, dy, surface = FindSurface(origin, fx, fy, debug)
     if dx == nil then
         if debug then
-            lines[#lines + 1] = "surface: " .. dy
+            lines[#lines + 1] = "surface: " .. (dy or "")
             Report(ply, ps, input, origin, lines)
         end
         return false
     end
     if debug then lines[#lines + 1] = "surface: " .. surface end
     local lx, ly, lz
-    for _, height in ipairs(LEDGE_HEIGHTS) do
+    for i = 1, 3 do
+        local height = LEDGE_HEIGHTS[i]
         local why
-        lx, ly, lz = FindLedge(origin, dx, dy, height)
+        lx, ly, lz = FindLedge(origin, dx, dy, height, debug)
         if lx == nil then why = ly end
         if debug then
             lines[#lines + 1] = string.format("ledge@%d: %s", height, lx ~= nil and string.format("ok %s (+%.1f)",
@@ -225,8 +244,8 @@ function Mantle.Check(ply, ps, input, vel, origin, wep)
     end
     ps.flags = SetFlag(ps.flags, PMF.MANTLE_HINT, true)
 
-    local wants = bit_band(input.buttons, BUTTON.UP) ~= 0
-    if not wants and IW4.HasPerk(ply, "specialty_automantle") then
+    local wants = wantsJump
+    if not wants and autoMantle then
         local into = vel.x * dx + vel.y * dy
         wants = into > 0 or (into == 0 and input.forwardmove > 0)
     end
@@ -313,20 +332,23 @@ function Mantle.AnimIndex(ps)
     return index + 1, fast
 end
 
+local INT = IW4.STATE_INT
 local probe = {}
 
 function Mantle.GetState(ply)
-    local ps = IW4.LoadState(ply, probe)
-    if not HasFlag(ps.flags, PMF.MANTLE) then return nil end
-    local clips, flags = Clips(ps)
-    local index = Unpack(ps)
-    local over = bit_band(flags, OVER) ~= 0 and ps.mantleTimer > clips.up.length
+    local flags = ply:GetDTInt(INT.flags)
+    if not HasFlag(flags, PMF.MANTLE) then return nil end
+    probe.mantleTimer = ply:GetDTInt(INT.mantleTimer)
+    probe.mantleTrans = ply:GetDTInt(INT.mantleTrans)
+    local clips, mflags = Clips(probe)
+    local index = Unpack(probe)
+    local over = bit_band(mflags, OVER) ~= 0 and probe.mantleTimer > clips.up.length
     local clip = over and clips.over or clips.up
     return {
         active = true,
         bucketHeight = DATA.heights[index + 1],
         over = over,
-        fast = bit_band(flags, FAST) ~= 0,
+        fast = bit_band(mflags, FAST) ~= 0,
         traversal = over and ("over_" .. clip.name:match("over_(%a+)")) or "up",
         duration = clip.length * 0.001
     }

@@ -4,6 +4,7 @@ local CreateClientConVar = CreateClientConVar
 local CreateConVar = CreateConVar
 local IsValid = IsValid
 local RealTime = RealTime
+local game_SinglePlayer = game.SinglePlayer
 local ipairs = ipairs
 local isbool = isbool
 local math_Clamp = math.Clamp
@@ -66,6 +67,8 @@ local CLIENT_SETTINGS = {
     {name = "iw4_cl_hitmarker", default = "1", help = "MW2 damage feedback marker on hits"},
     {name = "iw4_mantle_hint", default = "1", help = "Show the 'Press [jump] to Mantle' prompt when a ledge is climbable."},
     {name = "iw4_cl_footsteps", default = "1", help = "MW2 footstep sounds"},
+    {name = "iw4_cl_footstep_volume", default = "1", min = 0, max = 1, decimals = 2,
+        help = "Volume of the MW2 footstep, landing and gear rattle sounds (0 to 1)"},
     {name = "iw4_cl_prone_thud", default = "0", help = "Body-fall thud when a player goes prone (not in MW2)"},
     {name = "iw4_cl_blood_overlay", default = "1", help = "MW2 low health blood overlay"},
     {name = "iw4_cl_thirdperson", default = "0", userinfo = true,
@@ -133,14 +136,22 @@ function Settings.Get(name)
 end
 
 function Settings.HasAccess(ply, callback)
-    local cami = _G.CAMI
-    if cami ~= nil and cami.PlayerHasAccess ~= nil then
-        cami.PlayerHasAccess(ply, PRIVILEGE, function(allowed)
-            callback(allowed == true)
-        end)
+    if not IsValid(ply) then
+        callback(false)
         return
     end
-    callback(IsValid(ply) and ply:IsAdmin())
+    if game_SinglePlayer() or ply:IsAdmin() then
+        callback(true)
+        return
+    end
+    local cami = _G.CAMI
+    if cami == nil or cami.PlayerHasAccess == nil then
+        callback(false)
+        return
+    end
+    cami.PlayerHasAccess(ply, PRIVILEGE, function(allowed)
+        callback(allowed == true)
+    end)
 end
 
 hook.Add("Initialize", "IW4_Settings", function()

@@ -1,6 +1,6 @@
 local IW4 = IW4
 
-local CurTime = CurTime
+local FrameTime = FrameTime
 local IsValid = IsValid
 local LocalPlayer = LocalPlayer
 local ScrH = ScrH
@@ -37,7 +37,6 @@ local material = CreateMaterial("iw4_blood_overlay_" .. SHADER_REV, "screenspace
 })
 
 local value = 0
-local lastTime = nil
 local lastTarget = nil
 local lastAlive = false
 
@@ -82,16 +81,20 @@ end
 hook.Add("HUDPaintBackground", "IW4_BloodOverlay", function()
     local ply = LocalPlayer()
     if not IsValid(ply) then return end
-    local now = math_floor(CurTime() * 1000)
-    local frametime = lastTime ~= nil and math_max(now - lastTime, 0) or 0
-    lastTime = now
 
     local target = Target(ply)
     local alive = target:Alive()
     if target ~= lastTarget or (alive and not lastAlive) then value = 0 end
     lastTarget, lastAlive = target, alive
+
+    if not alive then return end
+    if value == 0 then
+        local health, maxHealth = target:Health(), target:GetMaxHealth()
+        if health >= maxHealth and maxHealth > 0 then return end
+    end
     if not Visible(target) then return end
 
+    local frametime = math_min(FrameTime(), 0.25) * 1000
     Update(HealthFraction(target), frametime)
     if value ~= 0 then Draw() end
 end)

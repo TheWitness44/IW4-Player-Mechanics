@@ -46,19 +46,28 @@ local function LethalDamage(victim)
     return health * NPC_RESISTANCE_MARGIN
 end
 
-local hitTrace = {mask = MASK_SHOT, ignoreworld = true}
+local traceVictim = nil
+local function MatchVictim(ent)
+    return ent == traceVictim
+end
+
+local hitStart, hitEnd = Vector(), Vector()
+local hitTraceResult = {}
+local hitTrace = {mask = MASK_SHOT, ignoreworld = true, start = hitStart, endpos = hitEnd, filter = MatchVictim, output = hitTraceResult}
 
 local function TracedHitGroup(victim, dmg)
     local direction = dmg:GetDamageForce()
     if direction:IsZero() then return nil end
     direction:Normalize()
     local pos = dmg:GetDamagePosition()
-    hitTrace.start = pos - direction * HIT_PROBE
-    hitTrace.endpos = pos + direction * HIT_PROBE
-    hitTrace.filter = function(ent) return ent == victim end
-    local tr = util.TraceLine(hitTrace)
-    if tr.Entity ~= victim then return nil end
-    return tr.HitGroup
+    local dx, dy, dz = direction.x * HIT_PROBE, direction.y * HIT_PROBE, direction.z * HIT_PROBE
+    hitStart:SetUnpacked(pos.x - dx, pos.y - dy, pos.z - dz)
+    hitEnd:SetUnpacked(pos.x + dx, pos.y + dy, pos.z + dz)
+    traceVictim = victim
+    util.TraceLine(hitTrace)
+    traceVictim = nil
+    if hitTraceResult.Entity ~= victim then return nil end
+    return hitTraceResult.HitGroup
 end
 
 hook.Add("EntityTakeDamage", "IW4_HeadshotsOnly", function(victim, dmg)

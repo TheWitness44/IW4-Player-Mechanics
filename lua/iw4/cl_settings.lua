@@ -51,6 +51,8 @@ local PLAYER_GROUPS = {
         settings = {
             {name = "iw4_cl_footsteps", label = "Footsteps",
                 help = "Enable/Disable the footstep sounds. Best used when you have another footstep sound addon."},
+            {name = "iw4_cl_footstep_volume", label = "Footstep Volume",
+                help = "How loud the footstep, landing and gear rattle sounds are."},
             {name = "iw4_cl_prone_thud", label = "Prone Thud",
                 help = "Enable/Disable the custom prone sounds"},
             {name = "iw4_cl_voice", label = "Voice",
@@ -190,6 +192,12 @@ end
 local function AddPlayerSetting(form, entry)
     if entry.choices ~= nil then
         AddChoice(form, entry)
+        return
+    end
+    local setting = Settings.Get(entry.name)
+    if setting.min ~= nil then
+        form:NumSlider(entry.label, entry.name, setting.min, setting.max, setting.decimals or 0)
+        form:ControlHelp(entry.help)
         return
     end
     form:CheckBox(entry.label, entry.name)

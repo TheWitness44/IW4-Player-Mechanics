@@ -192,7 +192,7 @@ function Footsteps.TraceSurface(tr, pos)
 end
 
 local function IsSprinting(ps)
-    return ps.sprintStart ~= 0 and ps.sprintStart > ps.sprintEnd
+    return HasFlag(ps.flags, PMF.SPRINTING)
 end
 
 local function IsWalking(ply, ps)
@@ -479,6 +479,7 @@ local THUD_LEVEL = 70
 local THUD_VOLUME = 0.45
 local proneThud = IW4.ClientSetting("iw4_cl_prone_thud")
 local footsteps = IW4.ClientSetting("iw4_cl_footsteps")
+local footstepVolume = IW4.ClientSetting("iw4_cl_footstep_volume")
 local NO_FADE = 1000000
 local WORLD_SOUND = 2046
 local FREE_TEAMS = {[TEAM_UNASSIGNED] = true, [TEAM_CONNECTING] = true, [TEAM_SPECTATOR] = true}
@@ -571,6 +572,7 @@ local function Attenuate(distance, minDistance, maxDistance)
     return 0
 end
 
+local MAX_VOICES = 32
 local listener = Vector()
 local voices = {}
 local restricted = {}
@@ -616,17 +618,52 @@ local function UpdateVoice(voice, channel)
     channel:SetVolume(volume)
 end
 
+local function ReleaseClaim(voice)
+    local key = voice.claimKey
+    if key ~= nil and restricted[key] == voice.claim then
+        restricted[key] = nil
+    end
+end
+
+local function EvictVoice()
+    local victimIndex, victimScore
+    for i = 1, #voices do
+        local v = voices[i]
+        if v.master == nil and not v.loop then
+            local score = v.spatial and listener:DistToSqr(v.pos) or -1
+            if victimIndex == nil or score > victimScore then
+                victimIndex, victimScore = i, score
+            end
+        end
+    end
+    if victimIndex == nil then return end
+    local v = voices[victimIndex]
+    if IsValid(v.channel) then v.channel:Stop() end
+    ReleaseClaim(v)
+    local last = #voices
+    voices[victimIndex] = voices[last]
+    voices[last] = nil
+end
+
 hook.Add("Think", "IW4_FootstepVoices", function()
+    local count = #voices
+    if count == 0 and masterFraction == 0 and masterPercentage == 0 then
+        lastMixTime = nil
+        return
+    end
     local now = SysTime()
     local elapsed = lastMixTime ~= nil and now - lastMixTime or 0
     lastMixTime = now
 
     local playing, percentage = false, 0
-    for i = #voices, 1, -1 do
+    for i = count, 1, -1 do
         local voice = voices[i]
         local channel = voice.channel
         if not IsValid(channel) or channel:GetState() == GMOD_CHANNEL_STOPPED then
-            table.remove(voices, i)
+            ReleaseClaim(voice)
+            voices[i] = voices[count]
+            voices[count] = nil
+            count = count - 1
         elseif voice.master ~= nil then
             playing = true
             percentage = math_max(percentage, voice.master)
@@ -634,7 +671,7 @@ hook.Add("Think", "IW4_FootstepVoices", function()
     end
     UpdateMasters(playing, percentage, elapsed)
 
-    for i = 1, #voices do
+    for i = 1, count do
         local voice = voices[i]
         UpdateVoice(voice, voice.channel)
     end
@@ -650,20 +687,25 @@ local function Claim(ent, channelIndex, owner)
 end
 
 local function StartEntry(ent, alias, entry, scale, listenerOnly, at, owner)
+    local file = entry[FILE]
+    if not file then return false end
     local info = CHANNELS[alias.channel]
+    local spatial = info.spatial and not listenerOnly
+    local pos = at or ent:GetPos()
+    local maxDist = entry[DIST_MAX]
+    if spatial and listener:DistToSqr(pos) >= maxDist * maxDist then return true end
+
     local key, claim
     if info.restricted then key, claim = Claim(ent, alias.channel, owner) end
 
-    local file = entry[FILE]
-    if not file then return false end
     local volume = math_Clamp(Lerp(math_random(), entry[VOL_MIN], entry[VOL_MAX]) * scale, 0, 1)
     local pitch = Lerp(math_random(), entry[PITCH_MIN], entry[PITCH_MAX])
-    local spatial = info.spatial and not listenerOnly
-    local pos = at or ent:GetPos()
-    if spatial and listener:Distance(pos) >= entry[DIST_MAX] then return true end
 
     sound_PlayFile("sound/" .. file, spatial and "3d noplay" or "noplay", function(channel)
-        if not IsValid(channel) then return end
+        if not IsValid(channel) then
+            if claim ~= nil and restricted[key] == claim then restricted[key] = nil end
+            return
+        end
         if claim ~= nil then
             if restricted[key] ~= claim then
                 channel:Stop()
@@ -671,15 +713,17 @@ local function StartEntry(ent, alias, entry, scale, listenerOnly, at, owner)
             end
             claim.channel = channel
         end
+        if #voices >= MAX_VOICES then EvictVoice() end
         channel:SetPlaybackRate(pitch)
         local voice = {channel = channel, volume = volume, spatial = spatial, master = alias.master,
-            slave = alias.slave, fullDry = alias.fulldry, eqGain = entry[EQ_GAIN], channelIndex = alias.channel}
+            slave = alias.slave, fullDry = alias.fulldry, eqGain = entry[EQ_GAIN], channelIndex = alias.channel,
+            claimKey = key, claim = claim}
         if spatial then
             channel:Set3DFadeDistance(NO_FADE, NO_FADE * 2)
             voice.ent = at == nil and ent or nil
             voice.pos = pos
             voice.minDistance = entry[DIST_MIN]
-            voice.maxDistance = entry[DIST_MAX]
+            voice.maxDistance = maxDist
         end
         UpdateVoice(voice, channel)
         voices[#voices + 1] = voice
@@ -740,7 +784,7 @@ local function StartLoop(loop, alias, entry)
         channel:SetPlaybackRate(Lerp(math_random(), entry[PITCH_MIN], entry[PITCH_MAX]))
         local voice = {channel = channel, volume = math_Clamp(Lerp(math_random(), entry[VOL_MIN], entry[VOL_MAX]), 0, 1),
             spatial = info.spatial, master = alias.master, slave = alias.slave, fullDry = alias.fulldry,
-            eqGain = entry[EQ_GAIN], channelIndex = alias.channel}
+            eqGain = entry[EQ_GAIN], channelIndex = alias.channel, loop = true}
         if info.spatial then
             channel:Set3DFadeDistance(NO_FADE, NO_FADE * 2)
             voice.ent = loop.ent
@@ -756,7 +800,9 @@ local function StartLoop(loop, alias, entry)
 end
 
 function IW4.PlayAliasLoopOn(ent, name)
-    local loop = {ent = ent, name = name}
+    local alias = ALIASES[name]
+    local maxDist = alias ~= nil and alias[1] ~= nil and alias[1][DIST_MAX] or 0
+    local loop = {ent = ent, name = name, alias = alias, maxDistSq = maxDist * maxDist}
     function loop:Stop()
         self.stopped = true
         if IsValid(self.channel) then self.channel:Stop() end
@@ -766,17 +812,20 @@ function IW4.PlayAliasLoopOn(ent, name)
 end
 
 hook.Add("Think", "IW4_AliasLoops", function()
-    for i = #loops, 1, -1 do
+    local count = #loops
+    if count == 0 then return end
+    for i = count, 1, -1 do
         local loop = loops[i]
-        local alias = ALIASES[loop.name]
+        local alias = loop.alias
         if loop.stopped or not IsValid(loop.ent) or alias == nil then
             if IsValid(loop.channel) then loop.channel:Stop() end
-            table.remove(loops, i)
+            loops[i] = loops[count]
+            loops[count] = nil
+            count = count - 1
         elseif not loop.starting then
-            local entry = PickEntry(alias)
-            local inRange = listener:Distance(loop.ent:GetPos()) < entry[DIST_MAX]
+            local inRange = listener:DistToSqr(loop.ent:GetPos()) < loop.maxDistSq
             if inRange and not IsValid(loop.channel) then
-                StartLoop(loop, alias, entry)
+                StartLoop(loop, alias, PickEntry(alias))
             elseif not inRange and IsValid(loop.channel) then
                 loop.channel:Stop()
                 loop.channel = nil
@@ -798,37 +847,40 @@ local function StepScale(ply, firstPerson)
     return DVAR.perk_footstepVolumeEnemy
 end
 
-local function PlayRattle(ply, firstPerson, quiet, kind)
-    PlayAlias(ply, RATTLES[firstPerson][(quiet and 3 or 0) + kind], 1)
+local function PlayRattle(ply, firstPerson, quiet, kind, volume)
+    if volume <= 0 then return end
+    PlayAlias(ply, RATTLES[firstPerson][(quiet and 3 or 0) + kind], volume)
 end
 
 function Footsteps.Play(ply, event, param)
     local firstPerson = ply == LocalPlayer() and not ply:ShouldDrawLocalPlayer()
     local quiet = IW4.HasPerk(ply, "specialty_quieter")
+    local stepVol = footstepVolume:GetFloat()
 
     if event >= EVENT.LAND and event < EVENT.LAND + SURFACE_COUNT then
-        PlayAlias(ply, SurfaceAlias("land", event - EVENT.LAND, firstPerson, quiet), 1)
+        if stepVol > 0 then PlayAlias(ply, SurfaceAlias("land", event - EVENT.LAND, firstPerson, quiet), stepVol) end
         return
     end
     if event >= EVENT.LAND_PAIN and event < EVENT.LAND_PAIN + SURFACE_COUNT then
-        PlayAlias(ply, SurfaceAlias("land", event - EVENT.LAND_PAIN, firstPerson, quiet), 1)
+        if stepVol > 0 then PlayAlias(ply, SurfaceAlias("land", event - EVENT.LAND_PAIN, firstPerson, quiet), stepVol) end
         if bit_band(param, LAND_PAIN_SILENT) == 0 then PlayAlias(ply, "land_damage", 1) end
         return
     end
 
     local prefix = STEP_PREFIX[event]
     if prefix ~= nil then
-        if footsteps:GetBool() then
-            PlayAlias(ply, SurfaceAlias(prefix, param, firstPerson, quiet), StepScale(ply, firstPerson))
+        if footsteps:GetBool() and stepVol > 0 then
+            PlayAlias(ply, SurfaceAlias(prefix, param, firstPerson, quiet),
+                StepScale(ply, firstPerson) * stepVol)
         end
-        PlayRattle(ply, firstPerson, quiet, RATTLE_KIND[event])
+        PlayRattle(ply, firstPerson, quiet, RATTLE_KIND[event], stepVol)
     elseif event == EVENT.JUMP then
-        PlayAlias(ply, SurfaceAlias("step_run", param, firstPerson, quiet), 1)
-        PlayRattle(ply, firstPerson, quiet, RATTLE_KIND[event])
+        if stepVol > 0 then PlayAlias(ply, SurfaceAlias("step_run", param, firstPerson, quiet), stepVol) end
+        PlayRattle(ply, firstPerson, quiet, RATTLE_KIND[event], stepVol)
     elseif event == EVENT.ITEM_PICKUP then
         PlayAlias(ply, "weap_pickup", 1)
     elseif event == EVENT.MANTLE then
-        PlayAlias(ply, firstPerson and "gear_rattle_plr_mantle" or "gear_rattle_mantle", 1)
+        if stepVol > 0 then PlayAlias(ply, firstPerson and "gear_rattle_plr_mantle" or "gear_rattle_mantle", stepVol) end
     elseif event == EVENT.DEATH then
         PlayAlias(ply, IW4.Voice.DeathAlias(param), 1, false, ply:GetPos())
     elseif event == EVENT.PRONE_THUD and proneThud:GetBool() then

@@ -250,9 +250,9 @@ function Stance.CheckProneStay(ply, ps, origin, onGround)
     return (Stance.ProneFits(origin, HULL.WIDTH, HULL.PRONE, ply:EyeAngles().y, false, onGround, true, 50, NotLastStand(ps)))
 end
 
-function Stance.HasStandRoom(ply, ps)
+function Stance.HasStandRoom(ply, ps, origin)
     if bit_band(ps.flags, PMF.PRONE + PMF.DUCKED) == 0 then return true end
-    return BoxFits(ply:GetPos(), HULL.STAND)
+    return BoxFits(origin or ply:GetPos(), HULL.STAND)
 end
 
 local function LerpTime(leg, down)

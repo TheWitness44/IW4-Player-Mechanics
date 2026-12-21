@@ -28,7 +28,7 @@ local VIEWMODEL_LAND_SCALE = 0.25
 local EYE_FLOOR = 8
 local CYCLE_SIZE = 256
 local CYCLE_HALF = 128
-local MW_VIEWMODEL = "mg_viewmodel"
+local MW_VIEWMODELS = {mg_viewmodel = true, mwc_viewmodel = true}
 
 local cameraOffset = Vector()
 local offsetFrame = -1
@@ -136,7 +136,7 @@ end)
 hook.Add("CalcViewModelView", "IW4_ViewBob", function(_, vm, _, _, pos)
     local ply = LocalPlayer()
     if pos == nil or not FirstPerson(ply) then return end
-    if not IsValid(vm) or vm:GetClass() ~= MW_VIEWMODEL then
+    if not IsValid(vm) or not MW_VIEWMODELS[vm:GetClass()] then
         if offsetFrame == FrameNumber() then pos:Add(cameraOffset) end
         return
     end

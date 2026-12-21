@@ -83,8 +83,8 @@ local function HealthFraction(target)
     return Float32(math_min(health / maxHealth, 1))
 end
 
-local function UpdatePain(ply, elapsed)
-    local fraction = HealthFraction(Target(ply))
+local function UpdatePain(ply, target, elapsed)
+    local fraction = HealthFraction(target)
     if not enabled:GetBool() or not IW4.Enabled() or fraction == 0 or Excluded(ply) then
         Stop(ply)
         painValue = 0
@@ -139,10 +139,18 @@ hook.Add("Think", "IW4_PainAudio", function()
     lastTime = now
     local ply = LocalPlayer()
     if not IsValid(ply) then return end
+    local target = Target(ply)
+    local health = target:Health()
+    if not inPain and not active and dryRate == 0 and reapplyAt == nil then
+        local maxHealth = target:GetMaxHealth()
+        if health >= maxHealth and maxHealth > 0 and target:Alive() then
+            lastHealth = health
+            return
+        end
+    end
     local wasActive = active
-    UpdatePain(ply, elapsed)
+    UpdatePain(ply, target, elapsed)
     UpdateDry(elapsed)
-    local health = Target(ply):Health()
     if wasActive and active and lastHealth ~= nil and health < lastHealth then reapplyAt = now + REAPPLY_DELAY end
     lastHealth = health
     if reapplyAt == nil or now < reapplyAt then return end

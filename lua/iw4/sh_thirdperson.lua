@@ -25,19 +25,23 @@ ThirdPerson.FOV_SCALE = 0.8999999761581421
 ThirdPerson.ADS_TIME_SCALE = 2
 ThirdPerson.CROSSHAIR_OFFSET = 0.3499999940395355
 
+local hullResult = {}
 local hull = {
     mins = Vector(-CAMERA_HALF, -CAMERA_HALF, -CAMERA_HALF),
     maxs = Vector(CAMERA_HALF, CAMERA_HALF, CAMERA_HALF),
-    mask = MASK_PLAYERSOLID
+    mask = MASK_PLAYERSOLID,
+    output = hullResult
 }
-local line = {mask = MASK_SHOT}
+local lineResult = {}
+local line = {mask = MASK_SHOT, output = lineResult}
 local pivot, camera, target = Vector(), Vector(), Vector()
+local clThirdPerson = CLIENT and IW4.ClientSetting("iw4_cl_thirdperson") or nil
 
 local function Wanted(ply)
     local mode = math_floor(IW4.SettingNumber("iw4_thirdperson"))
     if mode == MODE_OFF then return false end
     if mode == MODE_EVERYONE then return true end
-    if CLIENT then return IW4.ClientSetting("iw4_cl_thirdperson"):GetBool() end
+    if CLIENT then return clThirdPerson:GetBool() end
     return ply:GetInfoNum("iw4_cl_thirdperson", 0) ~= 0
 end
 
@@ -63,7 +67,8 @@ local function Sweep(from, to, ply)
     hull.start = from
     hull.endpos = to
     hull.filter = ply
-    return util_TraceHull(hull).HitPos
+    util_TraceHull(hull)
+    return hullResult.HitPos
 end
 
 function ThirdPerson.Camera(ply, eye, angles, ads, side, scoped)
@@ -87,7 +92,8 @@ function ThirdPerson.GunAngles(ply, eye, angles, cameraPos, forward)
     line.start = cameraPos
     line.endpos = target
     line.filter = ply
-    local aim = (util_TraceLine(line).HitPos - eye):Angle()
+    util_TraceLine(line)
+    local aim = (lineResult.HitPos - eye):Angle()
     local pitch = math_Clamp(math_NormalizeAngle(aim.p - angles.p), -AIM_CLAMP, AIM_CLAMP)
     local yaw = math_Clamp(math_NormalizeAngle(aim.y - angles.y), -AIM_CLAMP, AIM_CLAMP)
     return pitch, yaw

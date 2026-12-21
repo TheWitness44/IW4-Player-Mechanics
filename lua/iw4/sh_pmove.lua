@@ -27,6 +27,7 @@ local Weapons = IW4.Weapons
 local Sprint = IW4.Sprint
 local Stance = IW4.Stance
 local Walk = IW4.Walk
+local Slide = IW4.Slide
 local Ladder = IW4.Ladder
 local Mantle = IW4.Mantle
 local Footsteps = IW4.Footsteps
@@ -189,16 +190,69 @@ local function ApplyBody(ply, mv, ps)
     ply:SetStepSize(HasFlag(ps.flags, PMF.PRONE) and 10 or 18)
 end
 
-local groundInfo = {normal = Vector(0, 0, 1)}
+local groundHullMaxs = Vector(HULL.WIDTH, HULL.WIDTH, HULL.STAND)
+local slideState = {}
+local slideMaxs = Vector(HULL.WIDTH, HULL.WIDTH, HULL.STAND)
 
-local function GroundTrace(origin, height)
-    local tr = Stance.Trace(origin.x, origin.y, origin.z + 0.25, origin.x, origin.y, origin.z - 0.25, HULL.WIDTH, 0, height)
-    groundInfo.plane = not tr.StartSolid and tr.Fraction < 1
-    groundInfo.walkable = groundInfo.plane and tr.HitNormal.z >= 0.7
-    groundInfo.normal:Set(tr.HitNormal)
-    groundInfo.surfaceProps = tr.SurfaceProps
-    groundInfo.matType = tr.MatType
-    return groundInfo
+local function GroundTrace(ply, origin, height, vel, onLadder, out)
+    groundHullMaxs.z = height
+    local ox, oy, oz = origin.x, origin.y, origin.z
+    local tr = Slide.Trace(ply, ox, oy, oz + 0.25, ox, oy, oz - 0.25, HULL_MINS, groundHullMaxs)
+    if tr.StartSolid then
+        tr = Slide.Trace(ply, ox, oy, oz - 0.001, ox, oy, oz - 0.25, HULL_MINS, groundHullMaxs)
+        if tr.StartSolid then
+            out.plane = false
+            out.walkable = false
+            out.startSolid = true
+            out.entity = NULL
+            out.normal:SetUnpacked(0, 0, 1)
+            out.surfaceProps = 0
+            out.matType = 0
+            return out
+        end
+    end
+    out.startSolid = false
+    if tr.Fraction >= 1 then
+        out.plane = false
+        out.walkable = false
+        out.entity = NULL
+        out.normal:SetUnpacked(0, 0, 1)
+        out.surfaceProps = 0
+        out.matType = 0
+        return out
+    end
+    local n = tr.HitNormal
+    if not onLadder and vel ~= nil and vel.z > 0 and (vel.x * n.x + vel.y * n.y + vel.z * n.z) > 10 then
+        out.plane = false
+        out.walkable = false
+        out.entity = NULL
+        out.normal:SetUnpacked(0, 0, 1)
+        out.surfaceProps = 0
+        out.matType = 0
+        return out
+    end
+    out.plane = true
+    out.normal:Set(n)
+    out.surfaceProps = tr.SurfaceProps
+    out.matType = tr.MatType
+    if n.z < 0.7 then
+        out.walkable = false
+        out.entity = NULL
+        return out
+    end
+    out.walkable = true
+    out.entity = tr.Entity
+    return out
+end
+
+local function IsMovingPlatform(ply, ground)
+    if ground.startSolid then return true end
+    if not ply:GetBaseVelocity():IsZero() then return true end
+    local ent = ground.entity
+    if IsValid(ent) and not ent:IsWorld() then
+        if ent:GetMoveType() == MOVETYPE_PUSH or not ent:GetVelocity():IsZero() then return true end
+    end
+    return false
 end
 
 local LEDGE_PROBE = 64
@@ -286,13 +340,13 @@ hook.Add("StartCommand", "IW4_StartCommand", function(ply, cmd)
         cmd:SetButtons(bit_bor(cmd:GetButtons(), IN_SPRINT_KEY))
     end
 
-    local ps = IW4.LoadState(ply, evaluation)
+    local ps = IW4.LoadCommandState(ply, evaluation)
     local wep = ply:GetActiveWeapon()
     local forward, side = MoveInput(ply, cmd:GetForwardMove(), cmd:GetSideMove())
     local input = BuildInput(ply, evalInput, cmd:GetButtons(), forward, side, cmd:GetViewAngles(), ps, wep)
 
     UpdateSightAiming(ply, ps, input, wep)
-    Sprint.Update(ply, ps, input, wep, IW4.Now())
+    Sprint.Update(ply, ps, input, wep, IW4.Now(), ply:GetPos())
     if HasFlag(ps.flags, PMF.SPRINTING) then
         cmd:SetButtons(bit_bor(cmd:GetButtons(), IN_SPEED))
     else
@@ -352,7 +406,12 @@ hook.Add("SetupMove", "IW4_SetupMove", function(ply, mv, cmd)
     end
 
     if context == nil then
-        context = {startOrigin = Vector(), startVelocity = Vector()}
+        context = {
+            startOrigin = Vector(),
+            startVelocity = Vector(),
+            startGround = {normal = Vector(0, 0, 1)},
+            postGround = {normal = Vector(0, 0, 1)}
+        }
         contexts[ply] = context
     end
 
@@ -363,38 +422,54 @@ hook.Add("SetupMove", "IW4_SetupMove", function(ply, mv, cmd)
     local wep = ply:GetActiveWeapon()
     local origin = mv:GetOrigin()
     local vel = mv:GetVelocity()
-    local onGround = ply:OnGround()
     local gravity = DVAR.g_gravity
 
     local forward, side = cmd:GetForwardMove(), cmd:GetSideMove()
     if forward == 0 and side == 0 and ply:IsBot() then forward, side = mv:GetForwardSpeed(), mv:GetSideSpeed() end
     forward, side = MoveInput(ply, forward, side)
     BuildInput(ply, input, mv:GetButtons(), forward, side, mv:GetAngles(), ps, wep)
+    if input.forwardmove < 0 then
+        ps.flags = SetFlag(ps.flags, PMF.BACKWARDS_RUN, true)
+    elseif input.forwardmove > 0 or input.rightmove ~= 0 then
+        ps.flags = SetFlag(ps.flags, PMF.BACKWARDS_RUN, false)
+    end
+
+    local animate = Anim.Enabled()
+    local ground = GroundTrace(ply, origin, Stance.HullHeight(ps), vel, HasFlag(ps.flags, PMF.LADDER), context.startGround)
+    local useIW4Move = not Weapons.IsLunging(wep) and not IsMovingPlatform(ply, ground)
+    local onGround = useIW4Move and ground.walkable or ply:OnGround()
+    if useIW4Move and ground.plane and not ground.walkable then
+        ps.flags = SetFlag(ps.flags, PMF.JUMPING, false)
+        ps.jumpOriginZ = 0
+        ply:SetGroundEntity(NULL)
+    end
+    ground.onGround = onGround
+
     context.startOrigin:Set(origin)
     context.startVelocity:Set(vel)
     context.startOnGround = onGround
     context.jumped = false
     context.ladder = false
     context.mantle = false
+    context.iw4Move = false
+    context.moved = false
     context.gravity = gravity
     context.now = now
     context.msec = msec
     context.active = true
 
-    local animate = Anim.Enabled()
-    local ground = GroundTrace(origin, Stance.HullHeight(ps))
-    ground.onGround = onGround
+    local weaponState, leftState = Weapons.State(ply, wep)
     Stance.UpdateProneDirection(ply, ps, input, origin, onGround, msec)
     UpdateSightAiming(ply, ps, input, wep)
-    if animate then Anim.UpdateConditions(ply, ps) end
-    Sprint.Update(ply, ps, input, wep, now)
+    if animate then Anim.UpdateConditions(ply, ps, wep, weaponState, leftState) end
+    Sprint.Update(ply, ps, input, wep, now, origin)
     local stanceBefore = Anim.StanceIndex(ps)
     Stance.Check(ply, ps, input, wep, origin, onGround, now, frametime)
     if animate then Anim.StanceChanged(ply, ps, stanceBefore, Anim.StanceIndex(ps)) end
     Stance.UpdateProneOrientation(ps, origin, ground, input.angles, frametime)
     Walk.DropTimers(ps, msec)
 
-    if HasFlag(ps.flags, PMF.MANTLE) or Mantle.Check(ply, ps, input, vel, origin, wep) then
+    if HasFlag(ps.flags, PMF.MANTLE) or Mantle.Check(ply, ps, input, vel, origin, wep, now) then
         Mantle.Move(ply, ps, origin, vel, msec, wep)
         if animate then Anim.Mantle(ply, ps, Mantle.AnimIndex(ps)) end
         context.mantle = true
@@ -412,7 +487,6 @@ hook.Add("SetupMove", "IW4_SetupMove", function(ply, mv, cmd)
 
     Ladder.Check(ply, ps, input, origin, onGround, now)
 
-    local weaponState, leftState = Weapons.State(ply, wep)
     SetProneOverride(ps, wep, SetsOverride(weaponState) or SetsOverride(leftState))
     if UpdateProneOverride(ps, input, wep, weaponState, leftState) then Weapons.ExitAim(wep) end
     if ProneMoveLocked(ps, wep) then
@@ -427,10 +501,12 @@ hook.Add("SetupMove", "IW4_SetupMove", function(ply, mv, cmd)
             context.ladder = not context.jumped
             context.ground = ground
         elseif onGround then
-            context.jumped = Walk.WalkMove(ply, ps, input, wep, vel, origin, gravity, now, frametime)
+            context.jumped = Walk.WalkMove(ply, ps, input, wep, vel, origin, gravity, now, frametime, ground)
             if not context.jumped then ps.damageTimer = math_max(ps.damageTimer - msec, 0) end
+            context.iw4Move = useIW4Move
         else
-            Walk.AirMove(ply, ps, input, vel, frametime)
+            Walk.AirMove(ply, ps, input, vel, frametime, ground)
+            context.iw4Move = useIW4Move
         end
         mv:SetVelocity(vel)
         mv:SetForwardSpeed(0)
@@ -446,7 +522,7 @@ hook.Add("SetupMove", "IW4_SetupMove", function(ply, mv, cmd)
         if animate then Anim.Jumped(ply, ps, input, onLadder) end
         if IsFirstTimePredicted() then ply:DoAnimationEvent(PLAYERANIMEVENT_JUMP) end
         Footsteps.Jump(ply, onLadder, Footsteps.Surface(ply, ground))
-        hook.Run("IW4_JumpStart", ply, FirstTime())
+        hook.Run("IW4_JumpStart", ply, FirstTime(), 64)
     end
     mv:SetOrigin(origin)
 
@@ -468,8 +544,75 @@ hook.Add("Move", "IW4_Move", function(ply, mv)
     local context = contexts[ply]
     if context == nil or not context.active then return end
     if context.mantle then return true end
-    if not context.ladder then return end
-    Ladder.Collide(ply, context.ps, mv, context.ground, context.startOnGround, FrameTime())
+    if context.ladder then
+        Ladder.Collide(ply, context.ps, mv, context.ground, context.startOnGround, FrameTime())
+        return true
+    end
+    if not context.iw4Move then return end
+
+    local ps = context.ps
+    local frametime = FrameTime()
+    local origin, vel = mv:GetOrigin(), mv:GetVelocity()
+    local height = Stance.HullHeight(ps)
+    local walking = context.startOnGround and not context.jumped
+    local startGround = context.startGround
+
+    if walking then
+        if vel.x ~= 0 or vel.y ~= 0 then
+            slideState.x, slideState.y, slideState.z = origin.x, origin.y, origin.z
+            slideState.vx, slideState.vy, slideState.vz = vel.x, vel.y, vel.z
+            slideMaxs.z = height
+            Slide.StepSlideMove(ply, ps, slideState, frametime, startGround, HULL_MINS, slideMaxs, nil, true)
+            origin:SetUnpacked(slideState.x, slideState.y, slideState.z)
+            vel:SetUnpacked(slideState.vx, slideState.vy, slideState.vz)
+            context.moved = true
+        end
+    else
+        slideState.x, slideState.y, slideState.z = origin.x, origin.y, origin.z
+        slideState.vx, slideState.vy, slideState.vz = vel.x, vel.y, vel.z
+        slideMaxs.z = height
+        local airGround = (not context.jumped and startGround.plane) and startGround or nil
+        Slide.StepSlideMove(ply, ps, slideState, frametime, airGround, HULL_MINS, slideMaxs, context.gravity, false)
+        origin:SetUnpacked(slideState.x, slideState.y, slideState.z)
+        vel:SetUnpacked(slideState.vx, slideState.vy, slideState.vz)
+        context.moved = true
+
+        if HasFlag(ps.flags, PMF.PRONE) and Stance.BoxFits(origin, HULL.CROUCH) then
+            ps.vhTarget = VIEW.CROUCH
+            ps.flags = SetFlag(SetFlag(ps.flags, PMF.PRONE, false), PMF.DUCKED, true)
+            Stance.PostEvent(ps, Stance.CROUCH, 0)
+            height = Stance.HullHeight(ps)
+        end
+    end
+
+    if context.moved then
+        local post = GroundTrace(ply, origin, height, vel, false, context.postGround)
+        if post.walkable then
+            ply:SetGroundEntity(post.entity)
+        else
+            ply:SetGroundEntity(NULL)
+            if post.plane then
+                ps.flags = SetFlag(ps.flags, PMF.JUMPING, false)
+                ps.jumpOriginZ = 0
+            end
+        end
+
+        if frametime > 0 and (vel.x ~= 0 or vel.y ~= 0 or vel.z ~= 0) then
+            local so = context.startOrigin
+            local dx, dy, dz = origin.x - so.x, origin.y - so.y, origin.z - so.z
+            local dispSq = (dx * dx + dy * dy + dz * dz) / (frametime * frametime)
+            local velSq = vel.x * vel.x + vel.y * vel.y + vel.z * vel.z
+            if velSq * 0.25 > dispSq then
+                local inv = 1 / frametime
+                vel:SetUnpacked(dx * inv, dy * inv, dz * inv)
+            end
+        end
+    else
+        ply:SetGroundEntity(startGround.walkable and startGround.entity or NULL)
+    end
+
+    mv:SetOrigin(origin)
+    mv:SetVelocity(vel)
     return true
 end)
 
@@ -482,7 +625,13 @@ hook.Add("FinishMove", "IW4_FinishMove", function(ply, mv)
     local origin = mv:GetOrigin()
     local vel = mv:GetVelocity()
     local onGround = ply:OnGround()
-    local surface = Footsteps.Surface(ply, GroundTrace(origin, Stance.HullHeight(ps)))
+    local postGround
+    if context.iw4Move then
+        postGround = context.moved and context.postGround or context.startGround
+    else
+        postGround = GroundTrace(ply, origin, Stance.HullHeight(ps), vel, context.ladder, context.postGround)
+    end
+    local surface = Footsteps.Surface(ply, postGround)
     local animate = Anim.Enabled()
     local input = inputs[ply]
     local fallDamage = 0
@@ -493,6 +642,9 @@ hook.Add("FinishMove", "IW4_FinishMove", function(ply, mv)
             local damage = 0
             if IW4.Setting("iw4_fall_damage") then damage = Walk.FallDamage(height) end
             Walk.CrashLand(ps, vel, height, damage)
+            if HasFlag(ps.flags, PMF.JUMPING) then
+                Walk.ClearJumpState(ps, vel, origin)
+            end
             if animate and Walk.LandDip(height) > 0 then Anim.Landed(ply, ps) end
             Footsteps.Land(ply, ps, height, damage, surface, context.now)
             fallDamage = damage
@@ -501,10 +653,9 @@ hook.Add("FinishMove", "IW4_FinishMove", function(ply, mv)
     elseif onGround and context.startOnGround and not context.jumped then
         local stepped = origin.z - context.startOrigin.z
         if math_abs(stepped) > 0.5 then
-            local before = GroundTrace(context.startOrigin, Stance.HullHeight(ps))
+            local before = context.startGround
             local flatBefore = before.plane and before.normal.z > 0.99
-            local after = GroundTrace(origin, Stance.HullHeight(ps))
-            if flatBefore and after.plane and after.normal.z > 0.99 then
+            if flatBefore and postGround.plane and postGround.normal.z > 0.99 then
                 Walk.StepSlowdown(ps, vel, stepped)
                 Footsteps.StepUp(ply, ps, stepped, vel, surface)
             end
@@ -522,7 +673,7 @@ hook.Add("FinishMove", "IW4_FinishMove", function(ply, mv)
 
     mv:SetVelocity(vel)
     if not IW4.Setting("iw4_almighty_push") then
-        if context.ladder then
+        if context.ladder or context.iw4Move then
             idealVelocity:Set(vel)
         else
             idealVelocity:SetUnpacked(input.wishX * input.wishSpeed, input.wishY * input.wishSpeed, 0)

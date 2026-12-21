@@ -57,9 +57,17 @@ local function UpdateShake(shake, now, viewOrigin)
     return true
 end
 
+local scratchShake = {start = 0, scale = 0, duration = 0, radius = 0, source = Vector(), strength = 0, faded = 0}
+
 local function StartShake(scale, duration, source, radius, now, viewOrigin)
-    local new = {start = now, scale = scale, duration = duration, radius = radius, source = source, strength = 0, faded = 0}
-    UpdateShake(new, now, viewOrigin)
+    scratchShake.start = now
+    scratchShake.scale = scale
+    scratchShake.duration = duration
+    scratchShake.radius = radius
+    scratchShake.source:Set(source)
+    scratchShake.strength = 0
+    scratchShake.faded = 0
+    UpdateShake(scratchShake, now, viewOrigin)
     local slot
     for i = 1, SHAKE_SLOTS do
         local shake = shakes[i]
@@ -69,7 +77,7 @@ local function StartShake(scale, duration, source, radius, now, viewOrigin)
         end
     end
     if slot == nil then
-        local weakest = new.strength
+        local weakest = scratchShake.strength
         for i = 1, SHAKE_SLOTS do
             if shakes[i].strength < weakest then
                 slot, weakest = i, shakes[i].strength
@@ -77,7 +85,14 @@ local function StartShake(scale, duration, source, radius, now, viewOrigin)
         end
         if slot == nil then return end
     end
-    shakes[slot] = new
+    local dst = shakes[slot]
+    dst.start = scratchShake.start
+    dst.scale = scratchShake.scale
+    dst.duration = scratchShake.duration
+    dst.radius = scratchShake.radius
+    dst.source:Set(source)
+    dst.strength = scratchShake.strength
+    dst.faded = scratchShake.faded
 end
 
 local lastViewOrigin = Vector()
@@ -170,14 +185,14 @@ end
 
 local FEEDBACK_SATURATION = 0.75
 
-local feedback = {size = nil}
+local feedback = {w = 0, h = 0}
 local saved, savedAt = false, 0
 
 local function FeedbackTargets()
     local w, h = ScrW(), ScrH()
-    local size = w .. "x" .. h
-    if feedback.size ~= size then
-        feedback.size = size
+    if feedback.w ~= w or feedback.h ~= h then
+        local size = w .. "x" .. h
+        feedback.w, feedback.h = w, h
         feedback.saved = GetRenderTarget("iw4_shellshock_saved_" .. size, w, h)
         feedback.grey = GetRenderTarget("iw4_shellshock_grey_" .. size, w, h)
         feedback.desaturate = CreateMaterial("iw4_shellshock_desaturate_" .. size, "g_colourmodify", {
@@ -217,14 +232,14 @@ local function DrawFeedback(targets, alpha)
     cam.End2D()
 end
 
-local flash = {size = nil}
+local flash = {w = 0, h = 0}
 local flashSaved = false
 
 local function FlashTargets()
     local w, h = ScrW(), ScrH()
-    local size = w .. "x" .. h
-    if flash.size ~= size then
-        flash.size = size
+    if flash.w ~= w or flash.h ~= h then
+        local size = w .. "x" .. h
+        flash.w, flash.h = w, h
         flash.shot = GetRenderTarget("iw4_shellshock_flash_" .. size, w, h)
         flash.shotMaterial = CreateMaterial("iw4_shellshock_flash_" .. size, "UnlitGeneric", {
             ["$basetexture"] = flash.shot:GetName(),
@@ -302,9 +317,9 @@ hook.Add("RenderScreenspaceEffects", "IW4_Shellshock", function()
     end
     flashSaved = false
     local targets = FeedbackTargets()
-    local now = RealTime() * 1000
+    local realNow = RealTime() * 1000
     if saved then
-        local elapsed = now - savedAt
+        local elapsed = realNow - savedAt
         if elapsed >= 0 and elapsed < blurTime then
             local alpha = BLEND_FLOOR ^ (elapsed / blurTime)
             if alpha > BLEND_CAP then alpha = BLEND_CAP end
@@ -312,7 +327,7 @@ hook.Add("RenderScreenspaceEffects", "IW4_Shellshock", function()
         end
     end
     render.CopyRenderTargetToTexture(targets.saved)
-    saved, savedAt = true, now
+    saved, savedAt = true, realNow
 end)
 
 local VIRTUAL_WIDTH = 640
@@ -442,7 +457,9 @@ hook.Add("PostDrawHUD", "IW4_Dirt", function()
 end)
 
 hook.Add("CalcViewModelView", "IW4_ViewEffects", function(_, vm, _, _, _, ang)
-    if ang == nil or not IsValid(vm) or vm:GetClass() == "mg_viewmodel" then return end
+    if ang == nil or not IsValid(vm) then return end
+    local cls = vm:GetClass()
+    if cls == "mg_viewmodel" or cls == "mwc_viewmodel" then return end
     local offset = ViewEffects.ViewModelDelta()
     if offset ~= nil then ang:Add(offset) end
 end)

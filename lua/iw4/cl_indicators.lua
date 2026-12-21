@@ -9,6 +9,7 @@ local math_min = math.min
 local math_rad = math.rad
 local math_random = math.random
 local math_sin = math.sin
+local next = next
 local pairs = pairs
 local surface_DrawPoly = surface.DrawPoly
 local surface_DrawTexturedRect = surface.DrawTexturedRect
@@ -64,9 +65,12 @@ local damageDirection = IW4.ClientSetting("iw4_cl_damage_direction")
 local grenadeIndicator = IW4.ClientSetting("iw4_cl_grenade_indicator")
 
 local scaleX, scaleY, centerX, centerY = 1, 1, 0, 0
+local lastScrW, lastScrH = -1, -1
 
 local function UpdatePlacement()
     local w, h = ScrW(), ScrH()
+    if w == lastScrW and h == lastScrH then return end
+    lastScrW, lastScrH = w, h
     scaleX = math_min(h * VIRTUAL_ASPECT, w) / VIRTUAL_WIDTH
     scaleY = h / VIRTUAL_HEIGHT
     centerX, centerY = w * 0.5, h * 0.5
@@ -160,6 +164,12 @@ local function Track(ent)
 end
 
 hook.Add("OnEntityCreated", "IW4_GrenadeIndicator", function(ent)
+    if not IsValid(ent) or ent:EntIndex() <= 0 or ent:IsPlayer() or ent:IsWeapon() or ent:IsNPC() or ent:IsRagdoll() then return end
+    local info = Explosions.Info(ent)
+    if info ~= nil then
+        if info.indicator ~= nil then grenades[ent] = info end
+        return
+    end
     timer.Simple(0, function()
         if IsValid(ent) then Track(ent) end
     end)
@@ -172,23 +182,24 @@ end)
 
 for _, ent in ents.Iterator() do Track(ent) end
 
-local function SpeedSquared(ent, now)
-    local pos = ent:GetPos()
+local function SpeedSquared(ent, pos, now)
     local last = motion[ent]
     if last == nil then
-        motion[ent] = {pos = pos, time = now, speed = math.huge}
+        motion[ent] = {px = pos.x, py = pos.y, pz = pos.z, time = now, speed = math.huge}
         return math.huge
     end
     local dt = (now - last.time) * 0.001
     if dt > 0 then
-        local dx, dy, dz = pos.x - last.pos.x, pos.y - last.pos.y, pos.z - last.pos.z
+        local dx, dy, dz = pos.x - last.px, pos.y - last.py, pos.z - last.pz
         last.speed = (dx * dx + dy * dy + dz * dz) / (dt * dt)
-        last.pos, last.time = pos, now
+        last.px, last.py, last.pz, last.time = pos.x, pos.y, pos.z, now
     end
     return last.speed
 end
 
-local ceilingTrace = {mask = CONTENTS_SOLID}
+local ceilingResult = {}
+local ceilingEnd = Vector()
+local ceilingTrace = {mask = CONTENTS_SOLID, endpos = ceilingEnd, output = ceilingResult}
 local ceilingFrame, ceilingHeight = -1, NO_CEILING
 
 local function HeightToCeiling(ply)
@@ -197,22 +208,21 @@ local function HeightToCeiling(ply)
     ceilingFrame = frame
     local origin = ply:GetPos()
     ceilingTrace.start = origin
-    ceilingTrace.endpos = origin + Vector(0, 0, CEILING_TRACE)
+    ceilingEnd:SetUnpacked(origin.x, origin.y, origin.z + CEILING_TRACE)
     ceilingTrace.filter = ply
-    local tr = util.TraceLine(ceilingTrace)
-    ceilingHeight = tr.Hit and tr.Fraction * CEILING_TRACE or NO_CEILING
+    util.TraceLine(ceilingTrace)
+    ceilingHeight = ceilingResult.Hit and ceilingResult.Fraction * CEILING_TRACE or NO_CEILING
     return ceilingHeight
 end
 
-local function InRange(ply, ent, info, delta)
+local function InRange(ply, info, dx, dy, dz)
     local range
     if info.indicator == "flash" then
         range = GRENADE_RANGE_FLASH
     else
         range = GRENADE_RANGE_FRAG == 0 and 0 or math.max(GRENADE_RANGE_FRAG, info.radius or 0) + GRENADE_RANGE_PAD
     end
-    if delta:LengthSqr() > range * range then return false end
-    local dz = delta.z
+    if dx * dx + dy * dy + dz * dz > range * range then return false end
     if dz >= 0 then
         if info.sticky then return true end
         local limit = math_min(GRENADE_MAX_HEIGHT + ply:GetDTFloat(FLOAT.vhCurrent), HeightToCeiling(ply))
@@ -229,8 +239,8 @@ end
 
 local pointerPoints = {0, 0, 0, 0, 0, 0, 0, 0}
 
-local function DrawGrenade(ent, material, delta, viewYaw, alpha)
-    local rel = AngleNormalize360(VecToYaw(delta.x, delta.y) - viewYaw)
+local function DrawGrenade(material, dx, dy, viewYaw, alpha)
+    local rel = AngleNormalize360(VecToYaw(dx, dy) - viewYaw)
     local radians = math_rad(rel)
     local s, c = math_sin(radians), math_cos(radians)
     local pivotX = centerX - s * GRENADE_OFFSET * scaleX
@@ -259,7 +269,9 @@ local function PulseAlpha(now)
 end
 
 local function DrawGrenades(ply, now)
+    if next(grenades) == nil then return end
     local origin = ply:GetPos()
+    local ox, oy, oz = origin.x, origin.y, origin.z
     local viewYaw = ply:EyeAngles().y
     local alpha = PulseAlpha(now)
     local count = 0
@@ -267,12 +279,13 @@ local function DrawGrenades(ply, now)
         if not IsValid(ent) then
             grenades[ent] = nil
         elseif not ent:IsDormant() then
-            local speedSquared = SpeedSquared(ent, now)
+            local pos = ent:GetPos()
+            local speedSquared = SpeedSquared(ent, pos, now)
             local limit = info.indicator == "flash" and FLASH_SPEED or GRENADE_SPEED
-            local delta = ent:GetPos() - origin
+            local dx, dy, dz = pos.x - ox, pos.y - oy, pos.z - oz
             local material = GrenadeMaterial(ply, ent, info)
-            if material ~= nil and speedSquared <= limit * limit and InRange(ply, ent, info, delta) then
-                DrawGrenade(ent, material, delta, viewYaw, alpha)
+            if material ~= nil and speedSquared <= limit * limit and InRange(ply, info, dx, dy, dz) then
+                DrawGrenade(material, dx, dy, viewYaw, alpha)
                 count = count + 1
                 if count >= GRENADE_MAX then return end
             end

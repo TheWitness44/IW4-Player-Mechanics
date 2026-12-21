@@ -10,6 +10,8 @@ local PROFILES = {
     ghosts_grenade = {scale = 0.5, duration = 0.75, radius = 800, dirt = false}
 }
 local PROFILE_IDS = {"grenade", "c4", "car", "ghosts_grenade"}
+local PROFILE_INDEX = {}
+for i = 1, #PROFILE_IDS do PROFILE_INDEX[PROFILE_IDS[i]] = i - 1 end
 
 local CLASSES = {
     cod_frag = {shake = "grenade", indicator = "frag", radius = 256, exploded = "_exploded"},
@@ -67,15 +69,20 @@ local cleaning = false
 hook.Add("PreCleanupMap", "IW4_Explosions", function() cleaning = true end)
 hook.Add("PostCleanupMap", "IW4_Explosions", function() cleaning = false end)
 
-local trace = {mask = MASK_SOLID_BRUSHONLY}
+local traceResult = {}
+local traceEnd = Vector()
+local trace = {mask = MASK_SOLID_BRUSHONLY, endpos = traceEnd, output = traceResult}
 local corners = {{0, 0}, {CORNER, CORNER}, {CORNER, -CORNER}, {-CORNER, CORNER}, {-CORNER, -CORNER}}
 
 local function CanSee(ply, pos)
     local mid = ply:WorldSpaceCenter()
+    local mx, my, mz = mid.x, mid.y, mid.z
     trace.start = pos
-    for _, corner in ipairs(corners) do
-        trace.endpos = Vector(mid.x + corner[1], mid.y + corner[2], mid.z)
-        if not util_TraceLine(trace).Hit then return true end
+    for i = 1, 5 do
+        local corner = corners[i]
+        traceEnd:SetUnpacked(mx + corner[1], my + corner[2], mz)
+        util_TraceLine(trace)
+        if not traceResult.Hit then return true end
     end
     return false
 end
@@ -121,7 +128,7 @@ function Explosions.Explode(pos, profileName)
     if recipients:GetCount() > 0 then
         net.Start("IW4_Earthquake")
         net.WriteVector(pos)
-        net.WriteUInt(table.KeyFromValue(PROFILE_IDS, profileName) - 1, Explosions.PROFILE_BITS)
+        net.WriteUInt(PROFILE_INDEX[profileName], Explosions.PROFILE_BITS)
         net.Send(recipients)
     end
     if profile.dirt then SendDirt(pos) end
@@ -151,7 +158,7 @@ function util.BlastDamageInfo(dmg, pos, radius)
 end
 
 hook.Add("EntityRemoved", "IW4_Explosions", function(ent)
-    if cleaning or ent.IW4Exploded then return end
+    if cleaning or ent.IW4Exploded or ent:IsPlayer() or ent:IsWeapon() or ent:IsNPC() then return end
     local info = Explosions.Info(ent)
     if info == nil or info.shake == nil then return end
     if info.exploded ~= nil and ent[info.exploded] ~= true then return end

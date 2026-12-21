@@ -459,22 +459,69 @@ local function Firing(ply, wep)
     return state == Weapons.STATE.FIRING or leftState == Weapons.STATE.FIRING
 end
 
-function Anim.UpdateConditions(ply, ps)
-    local wep = ply:GetActiveWeapon()
-    local animType, weaponClass, akimbo = Anim.WeaponInfo(ply, wep)
-    Anim.SetConditionBit(ply, COND.PLAYERANIMTYPE, animType)
-    Anim.SetConditionBit(ply, COND.WEAPONCLASS, weaponClass)
-    Anim.SetConditionBit(ply, COND.PLAYERANIMTYPEPRIMARY, PrimaryType(ply, wep, animType))
-    Anim.SetConditionValue(ply, COND.AKIMBO, akimbo and 1 or 0)
-    Anim.SetConditionValue(ply, COND.DIVEDIRECTION, 0)
-    Anim.SetConditionValue(ply, COND.RIOTSHIELDNEXT, 0)
-    Anim.SetConditionValue(ply, COND.WEAPON_POSITION, HasFlag(ps.flags, PMF.SIGHT_AIMING) and 1 or 0)
-    Anim.SetConditionValue(ply, COND.MOUNTED, 0)
-    Anim.SetConditionValue(ply, COND.CROUCHING, HasFlag(ps.flags, PMF.DUCKED) and 1 or 0)
-    Anim.SetConditionValue(ply, COND.FIRING, Firing(ply, wep) and 1 or 0)
+local function SetBit(c, cond, value)
+    local entry = c[cond]
+    if value >= 32 then
+        entry[1], entry[2] = 0, bit_lshift(1, value - 32)
+    else
+        entry[1], entry[2] = bit_lshift(1, value), 0
+    end
+end
+
+function Anim.UpdateConditions(ply, ps, wep, weaponState, leftState)
+    local c = Conditions(ply)
+    if wep == nil then wep = ply:GetActiveWeapon() end
+    local offhand = OffhandItem(ply)
+    local animType, weaponClass, akimbo
+    if offhand ~= nil then
+        animType = ANIM_TYPE[offhand.PlayerAnimType] or ANIM_TYPE.grenade
+        weaponClass = WEAPON_CLASS[offhand.WeaponClass] or WEAPON_CLASS.grenade
+        akimbo = false
+    else
+        local override = overrides[ply]
+        if override ~= nil and override.expires > CurTime() then
+            animType, weaponClass, akimbo = override.animType, override.weaponClass, false
+        elseif not IsValid(wep) then
+            animType, weaponClass, akimbo = NONE_INFO[1], NONE_INFO[2], NONE_INFO[3]
+        else
+            local info = ClassInfo(wep)
+            animType, weaponClass, akimbo = info[1], info[2], Akimbo(wep)
+        end
+    end
+
+    local primaryType
+    if offhand ~= nil and IsValid(wep) then
+        primaryType = ClassInfo(wep)[1]
+    elseif OFFHAND_TYPES[animType] then
+        local previous = ply:GetPreviousWeapon()
+        if IsValid(previous) and previous:IsWeapon() then
+            primaryType = ClassInfo(previous)[1]
+        else
+            primaryType = animType
+        end
+    else
+        primaryType = animType
+    end
+
+    SetBit(c, COND.PLAYERANIMTYPE, animType)
+    SetBit(c, COND.WEAPONCLASS, weaponClass)
+    SetBit(c, COND.PLAYERANIMTYPEPRIMARY, primaryType)
+    c[COND.AKIMBO][1], c[COND.AKIMBO][2] = akimbo and 1 or 0, 0
+    c[COND.DIVEDIRECTION][1], c[COND.DIVEDIRECTION][2] = 0, 0
+    c[COND.RIOTSHIELDNEXT][1], c[COND.RIOTSHIELDNEXT][2] = 0, 0
+    c[COND.WEAPON_POSITION][1], c[COND.WEAPON_POSITION][2] = HasFlag(ps.flags, PMF.SIGHT_AIMING) and 1 or 0, 0
+    c[COND.MOUNTED][1], c[COND.MOUNTED][2] = 0, 0
+    c[COND.CROUCHING][1], c[COND.CROUCHING][2] = HasFlag(ps.flags, PMF.DUCKED) and 1 or 0, 0
+    local firing = false
+    if weaponState ~= nil then
+        firing = weaponState == Weapons.STATE.FIRING or leftState == Weapons.STATE.FIRING
+    else
+        firing = Firing(ply, wep)
+    end
+    c[COND.FIRING][1], c[COND.FIRING][2] = firing and 1 or 0, 0
     local legs = ANIMS[bit_band(ps.legsAnim, INDEX)]
     if legs == nil then
-        Anim.SetConditionValue(ply, COND.STRAFING, 0)
+        c[COND.STRAFING][1], c[COND.STRAFING][2] = 0, 0
         return
     end
     local flags = legs.flags
@@ -484,10 +531,10 @@ function Anim.UpdateConditions(ply, ps)
     elseif bit_band(flags, FLAG.STRAFE_RIGHT) ~= 0 then
         strafing = 2
     end
-    Anim.SetConditionValue(ply, COND.STRAFING, strafing)
+    c[COND.STRAFING][1], c[COND.STRAFING][2] = strafing, 0
     local movetypes = legs.movetypes
     if movetypes[1] ~= 0 or movetypes[2] ~= 0 then
-        Anim.SetConditionMask(ply, COND.MOVETYPE, movetypes[1], movetypes[2])
+        c[COND.MOVETYPE][1], c[COND.MOVETYPE][2] = movetypes[1], movetypes[2]
     end
 end
 

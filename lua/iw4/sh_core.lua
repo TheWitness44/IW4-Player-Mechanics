@@ -121,7 +121,12 @@ function IW4.SyncDvars()
 end
 
 IW4.SyncDvars()
-hook.Add("Tick", "IW4_Dvars", IW4.SyncDvars)
+for i = 1, #dvarSettings do
+    local setting = dvarSettings[i]
+    cvars.AddChangeCallback(setting.name, function()
+        DVAR[setting.dvar] = setting.cvar:GetFloat()
+    end, "IW4_DvarSync")
+end
 
 IW4.VIEW_HEIGHT = {
     STAND = 60,
@@ -250,19 +255,24 @@ function IW4.NewState()
     }
 end
 
-function IW4.LoadState(ply, ps)
-    for key, slot in pairs(INT) do
-        ps[key] = ply:GetDTInt(slot)
-    end
-    for key, slot in pairs(FLOAT) do
-        ps[key] = ply:GetDTFloat(slot)
-    end
-    for key, slot in pairs(VECTOR) do
-        ps[key] = ply:GetDTVector(slot)
-    end
-    for key, slot in pairs(BOOL) do
-        ps[key] = ply:GetDTBool(slot)
-    end
+local savedStates = setmetatable({}, {__mode = "k"})
+
+function IW4.LoadCommandState(ply, ps)
+    ps.flags = ply:GetDTInt(16)
+    ps.pmTime = ply:GetDTInt(17)
+    ps.sprintStart = ply:GetDTInt(20)
+    ps.sprintEnd = ply:GetDTInt(21)
+    ps.sprintMaxLen = ply:GetDTInt(22)
+    ps.vhTarget = ply:GetDTInt(23)
+    ps.buttons = ply:GetDTInt(27)
+    ps.mantleTimer = ply:GetDTInt(28)
+    ps.mantleTrans = ply:GetDTInt(29)
+    ps.vhCurrent = ply:GetDTFloat(16)
+    ps.proneDirection = ply:GetDTFloat(18)
+    ps.proneTorsoPitch = ply:GetDTFloat(20)
+    ps.mantleYaw = ply:GetDTFloat(21)
+    ps.ladderNormal = ply:GetDTVector(16)
+    ps.thirdPersonSwap = ply:GetDTBool(16)
     if ps.vhTarget == 0 then
         ps.vhTarget = IW4.VIEW_HEIGHT.STAND
         ps.vhCurrent = IW4.VIEW_HEIGHT.STAND
@@ -270,23 +280,113 @@ function IW4.LoadState(ply, ps)
     return ps
 end
 
-function IW4.SaveState(ply, ps)
-    for key, slot in pairs(INT) do
-        ply:SetDTInt(slot, ps[key])
+function IW4.LoadState(ply, ps)
+    local prev = savedStates[ply]
+    if prev == nil then
+        prev = {}
+        savedStates[ply] = prev
     end
-    for key, slot in pairs(FLOAT) do
-        ply:SetDTFloat(slot, ps[key])
+
+    local v
+    v = ply:GetDTInt(16) ps.flags = v prev.flags = v
+    v = ply:GetDTInt(17) ps.pmTime = v prev.pmTime = v
+    v = ply:GetDTInt(18) ps.commandTime = v prev.commandTime = v
+    v = ply:GetDTInt(19) ps.jumpTime = v prev.jumpTime = v
+    v = ply:GetDTInt(20) ps.sprintStart = v prev.sprintStart = v
+    v = ply:GetDTInt(21) ps.sprintEnd = v prev.sprintEnd = v
+    v = ply:GetDTInt(22) ps.sprintMaxLen = v prev.sprintMaxLen = v
+    v = ply:GetDTInt(23) ps.vhTarget = v prev.vhTarget = v
+    v = ply:GetDTInt(24) ps.vhLerpTime = v prev.vhLerpTime = v
+    v = ply:GetDTInt(25) ps.vhLerpTarget = v prev.vhLerpTarget = v
+    v = ply:GetDTInt(26) ps.bobCycle = v prev.bobCycle = v
+    v = ply:GetDTInt(27) ps.buttons = v prev.buttons = v
+    v = ply:GetDTInt(28) ps.mantleTimer = v prev.mantleTimer = v
+    v = ply:GetDTInt(29) ps.mantleTrans = v prev.mantleTrans = v
+    v = ply:GetDTInt(30) ps.landTime = v prev.landTime = v
+    v = ply:GetDTInt(31) ps.stanceEvent = v prev.stanceEvent = v
+
+    v = ply:GetDTFloat(16) ps.vhCurrent = v prev.vhCurrent = v
+    v = ply:GetDTFloat(17) ps.jumpOriginZ = v prev.jumpOriginZ = v
+    v = ply:GetDTFloat(18) ps.proneDirection = v prev.proneDirection = v
+    v = ply:GetDTFloat(19) ps.proneDirectionPitch = v prev.proneDirectionPitch = v
+    v = ply:GetDTFloat(20) ps.proneTorsoPitch = v prev.proneTorsoPitch = v
+    v = ply:GetDTFloat(21) ps.mantleYaw = v prev.mantleYaw = v
+    v = ply:GetDTFloat(22) ps.landChange = v prev.landChange = v
+    v = ply:GetDTFloat(23) ps.movementDir = v prev.movementDir = v
+    v = ply:GetDTFloat(24) ps.legsAnim = v prev.legsAnim = v
+    v = ply:GetDTFloat(25) ps.torsoAnim = v prev.torsoAnim = v
+    v = ply:GetDTFloat(26) ps.legsTimer = v prev.legsTimer = v
+    v = ply:GetDTFloat(27) ps.torsoTimer = v prev.torsoTimer = v
+    v = ply:GetDTFloat(28) ps.damageTimer = v prev.damageTimer = v
+    v = ply:GetDTFloat(29) ps.damageDuration = v prev.damageDuration = v
+    v = ply:GetDTFloat(30) ps.flinchYawAnim = v prev.flinchYawAnim = v
+
+    local ln = ply:GetDTVector(16)
+    ps.ladderNormal = ln
+    prev.lnX, prev.lnY, prev.lnZ = ln.x, ln.y, ln.z
+
+    v = ply:GetDTBool(16) ps.thirdPersonSwap = v prev.thirdPersonSwap = v
+
+    if ps.vhTarget == 0 then
+        ps.vhTarget = IW4.VIEW_HEIGHT.STAND
+        ps.vhCurrent = IW4.VIEW_HEIGHT.STAND
     end
-    for key, slot in pairs(VECTOR) do
-        ply:SetDTVector(slot, ps[key])
+    return ps
+end
+
+function IW4.SaveState(ply, ps, force)
+    local prev = savedStates[ply]
+    if prev == nil then
+        prev = {}
+        savedStates[ply] = prev
+        force = true
     end
-    for key, slot in pairs(BOOL) do
-        ply:SetDTBool(slot, ps[key])
+
+    local v
+    v = ps.flags if force or prev.flags ~= v then ply:SetDTInt(16, v) prev.flags = v end
+    v = ps.pmTime if force or prev.pmTime ~= v then ply:SetDTInt(17, v) prev.pmTime = v end
+    v = ps.commandTime if force or prev.commandTime ~= v then ply:SetDTInt(18, v) prev.commandTime = v end
+    v = ps.jumpTime if force or prev.jumpTime ~= v then ply:SetDTInt(19, v) prev.jumpTime = v end
+    v = ps.sprintStart if force or prev.sprintStart ~= v then ply:SetDTInt(20, v) prev.sprintStart = v end
+    v = ps.sprintEnd if force or prev.sprintEnd ~= v then ply:SetDTInt(21, v) prev.sprintEnd = v end
+    v = ps.sprintMaxLen if force or prev.sprintMaxLen ~= v then ply:SetDTInt(22, v) prev.sprintMaxLen = v end
+    v = ps.vhTarget if force or prev.vhTarget ~= v then ply:SetDTInt(23, v) prev.vhTarget = v end
+    v = ps.vhLerpTime if force or prev.vhLerpTime ~= v then ply:SetDTInt(24, v) prev.vhLerpTime = v end
+    v = ps.vhLerpTarget if force or prev.vhLerpTarget ~= v then ply:SetDTInt(25, v) prev.vhLerpTarget = v end
+    v = ps.bobCycle if force or prev.bobCycle ~= v then ply:SetDTInt(26, v) prev.bobCycle = v end
+    v = ps.buttons if force or prev.buttons ~= v then ply:SetDTInt(27, v) prev.buttons = v end
+    v = ps.mantleTimer if force or prev.mantleTimer ~= v then ply:SetDTInt(28, v) prev.mantleTimer = v end
+    v = ps.mantleTrans if force or prev.mantleTrans ~= v then ply:SetDTInt(29, v) prev.mantleTrans = v end
+    v = ps.landTime if force or prev.landTime ~= v then ply:SetDTInt(30, v) prev.landTime = v end
+    v = ps.stanceEvent if force or prev.stanceEvent ~= v then ply:SetDTInt(31, v) prev.stanceEvent = v end
+
+    v = ps.vhCurrent if force or prev.vhCurrent ~= v then ply:SetDTFloat(16, v) prev.vhCurrent = v end
+    v = ps.jumpOriginZ if force or prev.jumpOriginZ ~= v then ply:SetDTFloat(17, v) prev.jumpOriginZ = v end
+    v = ps.proneDirection if force or prev.proneDirection ~= v then ply:SetDTFloat(18, v) prev.proneDirection = v end
+    v = ps.proneDirectionPitch if force or prev.proneDirectionPitch ~= v then ply:SetDTFloat(19, v) prev.proneDirectionPitch = v end
+    v = ps.proneTorsoPitch if force or prev.proneTorsoPitch ~= v then ply:SetDTFloat(20, v) prev.proneTorsoPitch = v end
+    v = ps.mantleYaw if force or prev.mantleYaw ~= v then ply:SetDTFloat(21, v) prev.mantleYaw = v end
+    v = ps.landChange if force or prev.landChange ~= v then ply:SetDTFloat(22, v) prev.landChange = v end
+    v = ps.movementDir if force or prev.movementDir ~= v then ply:SetDTFloat(23, v) prev.movementDir = v end
+    v = ps.legsAnim if force or prev.legsAnim ~= v then ply:SetDTFloat(24, v) prev.legsAnim = v end
+    v = ps.torsoAnim if force or prev.torsoAnim ~= v then ply:SetDTFloat(25, v) prev.torsoAnim = v end
+    v = ps.legsTimer if force or prev.legsTimer ~= v then ply:SetDTFloat(26, v) prev.legsTimer = v end
+    v = ps.torsoTimer if force or prev.torsoTimer ~= v then ply:SetDTFloat(27, v) prev.torsoTimer = v end
+    v = ps.damageTimer if force or prev.damageTimer ~= v then ply:SetDTFloat(28, v) prev.damageTimer = v end
+    v = ps.damageDuration if force or prev.damageDuration ~= v then ply:SetDTFloat(29, v) prev.damageDuration = v end
+    v = ps.flinchYawAnim if force or prev.flinchYawAnim ~= v then ply:SetDTFloat(30, v) prev.flinchYawAnim = v end
+
+    local ln = ps.ladderNormal
+    if force or prev.lnX ~= ln.x or prev.lnY ~= ln.y or prev.lnZ ~= ln.z then
+        ply:SetDTVector(16, ln)
+        prev.lnX, prev.lnY, prev.lnZ = ln.x, ln.y, ln.z
     end
+
+    v = ps.thirdPersonSwap if force or prev.thirdPersonSwap ~= v then ply:SetDTBool(16, v) prev.thirdPersonSwap = v end
 end
 
 function IW4.ResetState(ply)
-    IW4.SaveState(ply, IW4.NewState())
+    IW4.SaveState(ply, IW4.NewState(), true)
 end
 
 function IW4.GetFlags(ply)

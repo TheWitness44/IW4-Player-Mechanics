@@ -100,7 +100,7 @@ local function ThirdPersonAim(ply, ps, input, wep, sprintHeld)
     return true
 end
 
-function Sprint.Update(ply, ps, input, wep, now)
+function Sprint.Update(ply, ps, input, wep, now, origin)
     local sprintHeld = bit_band(input.buttons, BUTTON.SPRINT) ~= 0
     if HasFlag(ps.flags, PMF.SPRINT_BUTTON_UP) and not sprintHeld then
         ps.flags = SetFlag(ps.flags, PMF.SPRINT_BUTTON_UP, false)
@@ -129,7 +129,7 @@ function Sprint.Update(ply, ps, input, wep, now)
 
     if HasFlag(ps.flags, PMF.SPRINT_DELAY) and DVAR.player_sprintRechargePause * 1000 > now - ps.sprintEnd then return end
     if not sprintHeld or HasFlag(ps.flags, PMF.NO_SPRINT) or HasFlag(ps.flags, PMF.SPRINT_BUTTON_UP) then return end
-    if StartBlocked(ps, input, wep, ply, now) or not IW4.Stance.HasStandRoom(ply, ps) then return end
+    if StartBlocked(ps, input, wep, ply, now) or not IW4.Stance.HasStandRoom(ply, ps, origin) then return end
 
     local left = Sprint.TimeLeft(ply, ps, wep, now)
     if DVAR.player_sprintMinTime * 1000 < left then
@@ -143,12 +143,17 @@ function Sprint.IsActive(ply)
     return HasFlag(IW4.GetFlags(ply), PMF.SPRINTING)
 end
 
+local INT = IW4.STATE_INT
+local staminaProbe = {}
+
 function Sprint.GetStamina(ply)
     if not IsValid(ply) then return 1 end
-    local ps = IW4.LoadState(ply, Sprint.scratch or {})
-    Sprint.scratch = ps
+    staminaProbe.flags = ply:GetDTInt(INT.flags)
+    staminaProbe.sprintStart = ply:GetDTInt(INT.sprintStart)
+    staminaProbe.sprintEnd = ply:GetDTInt(INT.sprintEnd)
+    staminaProbe.sprintMaxLen = ply:GetDTInt(INT.sprintMaxLen)
     local wep = ply:GetActiveWeapon()
     local maxTime = Sprint.MaxTime(ply, wep)
     if maxTime <= 0 then return 0 end
-    return Sprint.TimeLeft(ply, ps, wep, IW4.Now()) / maxTime
+    return Sprint.TimeLeft(ply, staminaProbe, wep, IW4.Now()) / maxTime
 end

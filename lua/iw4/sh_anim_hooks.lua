@@ -30,12 +30,20 @@ local GRENADE_THROW = 1.5
 local sequences = {}
 
 local function SequenceCache(ply)
-    local key = ply:GetModel() .. "#" .. ply:GetSequenceCount()
+    local model = ply:GetModel()
+    local count = ply:GetSequenceCount()
+    if ply.IW4SeqModel == model and ply.IW4SeqCount == count and ply.IW4SeqCache ~= nil then
+        return ply.IW4SeqCache
+    end
+    local key = model .. "#" .. count
     local cache = sequences[key]
     if cache == nil then
         cache = {}
         sequences[key] = cache
     end
+    ply.IW4SeqModel = model
+    ply.IW4SeqCount = count
+    ply.IW4SeqCache = cache
     return cache
 end
 
@@ -164,34 +172,44 @@ local function WrapGesture(original)
     end
 end
 
-local originalGesture
-local gestureWrapper
+local wrappedBases = {}
 
 local function WrapEntity(ent)
-    if gestureWrapper == nil or not IsValid(ent) or not ent:IsWeapon() then return end
-    if ent.PlayerGesture == originalGesture then ent.PlayerGesture = gestureWrapper end
+    if not IsValid(ent) or not ent:IsWeapon() then return end
+    for _, pair in pairs(wrappedBases) do
+        if ent.PlayerGesture == pair.original then
+            ent.PlayerGesture = pair.wrapper
+            return
+        end
+    end
 end
 
-local function WrapMWBase()
-    local base = weapons.GetStored("mg_base")
+local function WrapBaseTable(baseName, base)
     if base == nil or not isfunction(base.PlayerGesture) then return end
-    if base.PlayerGesture ~= gestureWrapper then
-        originalGesture = base.PlayerGesture
-        gestureWrapper = WrapGesture(originalGesture)
+    local pair = wrappedBases[baseName]
+    if pair == nil or base.PlayerGesture ~= pair.wrapper then
+        pair = {original = base.PlayerGesture, wrapper = WrapGesture(base.PlayerGesture)}
+        wrappedBases[baseName] = pair
     end
     for _, entry in ipairs(weapons.GetList()) do
         local stored = weapons.GetStored(entry.ClassName)
-        if stored ~= nil and stored.PlayerGesture == originalGesture then
-            stored.PlayerGesture = gestureWrapper
+        if stored ~= nil and stored.PlayerGesture == pair.original then
+            stored.PlayerGesture = pair.wrapper
         end
     end
-    base.PlayerGesture = gestureWrapper
+    base.PlayerGesture = pair.wrapper
+end
+
+local function WrapMWBase()
+    WrapBaseTable("mg_base", weapons.GetStored("mg_base"))
+    WrapBaseTable("mwc_base", weapons.GetStored("mwc_base"))
     for _, ent in ents.Iterator() do WrapEntity(ent) end
 end
 
 hook.Add("InitPostEntity", "IW4Anim_WrapMWBase", WrapMWBase)
 hook.Add("OnReloaded", "IW4Anim_WrapMWBase", WrapMWBase)
 hook.Add("OnEntityCreated", "IW4Anim_WrapMWBase", function(ent)
+    if not IsValid(ent) or not ent:IsWeapon() then return end
     timer.Simple(0, function() WrapEntity(ent) end)
 end)
 
@@ -205,8 +223,14 @@ if CLIENT then
     end
 
     local function WrapReceiver()
-        if net.Receivers.mgbase_tpanim == nil then return end
-        net.Receivers.mgbase_tpanim = Receiver
+        local receivers = rawget(net, "Receivers")
+        if receivers == nil then return end
+        if receivers.mgbase_tpanim ~= nil then
+            receivers.mgbase_tpanim = Receiver
+        end
+        if receivers.mwc_tpanim ~= nil then
+            receivers.mwc_tpanim = Receiver
+        end
     end
 
     hook.Add("InitPostEntity", "IW4Anim_WrapMWBaseReceiver", WrapReceiver)

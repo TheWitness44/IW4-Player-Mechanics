@@ -8,6 +8,7 @@ local angle_zero = angle_zero
 local bit_band = bit.band
 local math_max = math.max
 local math_min = math.min
+local next = next
 local pairs = pairs
 local player_Iterator = player.Iterator
 local setmetatable = setmetatable
@@ -32,7 +33,12 @@ local function Current(ply, record, bone)
     local angles, position = ply:GetManipulateBoneAngles(bone), ply:GetManipulateBonePosition(bone)
     local written = record.written[bone]
     if written == nil or written[1] ~= angles or written[2] ~= position then
-        record.external[bone] = {angles, position}
+        local ext = record.external[bone]
+        if ext == nil then
+            record.external[bone] = {angles, position}
+        else
+            ext[1], ext[2] = angles, position
+        end
     end
     return angles, position
 end
@@ -118,12 +124,10 @@ local function Child(ply, record, rig, bone, undoPelvis, undoUp, isTop)
 end
 
 local function Apply(ply, record, pose)
-    local pelvisWorld = ply:GetBoneMatrix(0)
-    if pelvisWorld == nil then return end
     local rig = Anim.Rig(ply)
     if rig == nil or rig.pelvis == nil then return end
     local pelvis = rig.pelvis
-    pelvisWorld = ply:GetBoneMatrix(pelvis)
+    local pelvisWorld = ply:GetBoneMatrix(pelvis)
     if pelvisWorld == nil then return end
     model:Identity()
     model:Translate(ply:GetPos())
@@ -174,18 +178,25 @@ local function Apply(ply, record, pose)
     end
 end
 
-local function Release(ply, record)
-    records[ply] = nil
-    Anim.ResetPose(ply)
-    if not IsValid(ply) then return end
+local function ClearWritten(ply, record)
+    if next(record.written) == nil then return end
     for bone in pairs(record.written) do
         local external = record.external[bone]
         ManipulateBoneAngles(ply, bone, external ~= nil and external[1] or angle_zero, false)
         ManipulateBonePosition(ply, bone, external ~= nil and external[2] or vector_origin, false)
+        record.written[bone] = nil
     end
 end
 
+local function Release(ply, record)
+    records[ply] = nil
+    Anim.ResetPose(ply)
+    if not IsValid(ply) then return end
+    ClearWritten(ply, record)
+end
+
 hook.Add("Think", "IW4Anim_ServerPose", function()
+    if (not Anim.Enabled() or not IW4.Enabled()) and next(records) == nil then return end
     local now = CurTime()
     for _, ply in player_Iterator() do
         local record = records[ply]
@@ -201,7 +212,11 @@ hook.Add("Think", "IW4Anim_ServerPose", function()
             local firing = torsoInfo ~= nil and bit_band(torsoInfo.flags, FLAG.FIRE) ~= 0
             local pose = Anim.Pose(ply)
             Anim.UpdatePose(ply, pose, dt * 1000, Anim.Info(ply:GetDTFloat(FLOAT.legsAnim)), firing)
-            Apply(ply, record, pose)
+            if Anim.PoseIdle(pose, ply:GetAngles().y, ply:EyeAngles().y) then
+                ClearWritten(ply, record)
+            else
+                Apply(ply, record, pose)
+            end
         elseif record ~= nil then
             Release(ply, record)
         end

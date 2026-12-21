@@ -7,6 +7,7 @@ local math_frexp = math.frexp
 local math_ldexp = math.ldexp
 local math_max = math.max
 local math_random = math.random
+local next = next
 local pairs = pairs
 
 local FRAME_MS = 50
@@ -141,12 +142,16 @@ local function BreathingStep(ply, state, now)
     return true
 end
 
+local soonestDue = 0
+
 local function Begin(ply, now)
     if ply:Health() <= 0 then
         states[ply] = nil
         return
     end
     local maxHealth = ply:GetMaxHealth()
+    local nextRegen = now + WaitTime(FRAME_MS / 1000)
+    local nextBreathing = now + WaitTime(BREATHING_FIRST_WAIT) + WaitTime(BREATHING_POLL_WAIT)
     states[ply] = {
         oldHealth = maxHealth,
         veryHurt = false,
@@ -155,9 +160,10 @@ local function Begin(ply, now)
         breathingStopTime = BREATHING_NEVER,
         keepPending = false,
         breathingCap = Float32(maxHealth * BREATHING_HURT_RATIO),
-        nextRegen = now + WaitTime(FRAME_MS / 1000),
-        nextBreathing = now + WaitTime(BREATHING_FIRST_WAIT) + WaitTime(BREATHING_POLL_WAIT)
+        nextRegen = nextRegen,
+        nextBreathing = nextBreathing
     }
+    if nextRegen < soonestDue or soonestDue == 0 then soonestDue = nextRegen end
 end
 
 local function Run(ply, state, now)
@@ -201,16 +207,24 @@ hook.Add("PlayerDisconnected", "IW4_HealthRegen", function(ply)
 end)
 
 hook.Add("Tick", "IW4_HealthRegen", function()
+    if next(states) == nil then return end
     local now = LevelTime()
+    if now < soonestDue then return end
     local enabled = Enabled()
+    local earliest = nil
     for ply, state in pairs(states) do
         if not IsValid(ply) or not ply:Alive() then
             states[ply] = nil
         elseif not enabled then
             state.nextRegen = now + FRAME_MS
             state.nextBreathing = now + FRAME_MS
+            if earliest == nil or state.nextRegen < earliest then earliest = state.nextRegen end
         elseif not Run(ply, state, now) then
             states[ply] = nil
+        else
+            local due = state.nextRegen < state.nextBreathing and state.nextRegen or state.nextBreathing
+            if earliest == nil or due < earliest then earliest = due end
         end
     end
+    soonestDue = earliest or 0
 end)

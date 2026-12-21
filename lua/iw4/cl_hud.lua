@@ -2,6 +2,7 @@ local IW4 = IW4
 
 local IsValid = IsValid
 local LocalPlayer = LocalPlayer
+local RealTime = RealTime
 local ScrH = ScrH
 local ScrW = ScrW
 local bit_band = bit.band
@@ -10,6 +11,7 @@ local ipairs = ipairs
 local math_abs = math.abs
 local math_floor = math.floor
 local math_min = math.min
+local pairs = pairs
 local string_byte = string.byte
 local string_lower = string.lower
 local surface_DrawPoly = surface.DrawPoly
@@ -197,10 +199,12 @@ end
 
 BuildKeys()
 
-local scaleX, scaleY, screenW, screenH = 1, 1, VIRTUAL_WIDTH, VIRTUAL_HEIGHT
+local scaleX, scaleY, screenW, screenH = 1, 1, 0, 0
 
 local function UpdatePlacement()
-    screenW, screenH = ScrW(), ScrH()
+    local w, h = ScrW(), ScrH()
+    if w == screenW and h == screenH then return end
+    screenW, screenH = w, h
     scaleX = math_min(screenH * VIRTUAL_ASPECT, screenW) / VIRTUAL_WIDTH
     scaleY = screenH / VIRTUAL_HEIGHT
 end
@@ -319,9 +323,23 @@ local function IsBoundTo(binding, commands)
     return false
 end
 
+local keyTextCache = {}
+local keyTextExpires = 0
+local KEY_CACHE_TTL = 0.75
+
 local function KeyText(command)
+    local now = RealTime()
+    if now >= keyTextExpires then
+        for k in pairs(keyTextCache) do keyTextCache[k] = nil end
+        keyTextExpires = now + KEY_CACHE_TTL
+    end
+    local cached = keyTextCache[command]
+    if cached ~= nil then return cached or nil end
     local commands = BINDS[command]
-    if commands == nil then return nil end
+    if commands == nil then
+        keyTextCache[command] = false
+        return nil
+    end
     local first, second
     for _, key in ipairs(KEYS) do
         local binding = input_LookupKeyBinding(key.code)
@@ -334,9 +352,16 @@ local function KeyText(command)
             end
         end
     end
-    if first == nil then return nil end
-    if second == nil then return first.name end
-    return first.name .. " " .. STRINGS.KEY_OR .. " " .. second.name
+    local result
+    if first == nil then
+        result = false
+    elseif second == nil then
+        result = first.name
+    else
+        result = first.name .. " " .. STRINGS.KEY_OR .. " " .. second.name
+    end
+    keyTextCache[command] = result
+    return result or nil
 end
 
 local hintLines = {}
@@ -553,8 +578,19 @@ local function DrawTextHint(hint, alpha)
         alpha * 255)
 end
 
+local HINT_POLL_MS = 66
+local lastHintPoll = 0
+local cachedHint = nil
+
 local function DrawCursorHint(ply, now)
-    local target = ply:Alive() and IW4.UseList.Best(ply) or nil
+    local alive = ply:Alive()
+    if not alive then
+        cachedHint = nil
+    elseif now - lastHintPoll >= HINT_POLL_MS or (cachedHint ~= nil and not IsValid(cachedHint.Entity)) then
+        lastHintPoll = now
+        cachedHint = IW4.UseList.Best(ply)
+    end
+    local target = cachedHint
     if target ~= nil then
         hintTarget, hintLostAt = target, nil
     elseif hintTarget ~= nil and hintLostAt == nil then
