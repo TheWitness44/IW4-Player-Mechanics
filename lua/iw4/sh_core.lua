@@ -5,6 +5,9 @@ local bit_band = bit.band
 local bit_bor = bit.bor
 local bit_bnot = bit.bnot
 local math_floor = math.floor
+local util_PointContents = util.PointContents
+local WATER_MASK = bit_bor(CONTENTS_WATER, CONTENTS_SLIME)
+local waterProbePos = Vector()
 
 IW4.PMF = {
     PRONE = 0x1,
@@ -208,9 +211,18 @@ function IW4.SetFlag(flags, flag, on)
     return bit_band(flags, bit_bnot(flag))
 end
 
-function IW4.ShouldSimulate(ply)
+local function InDeepWater(ply, origin)
+    if ply:WaterLevel() >= 2 then return true end
+    local pos = origin or ply:GetPos()
+    local mins, maxs = ply:GetHull()
+    waterProbePos:SetUnpacked(pos.x, pos.y, pos.z + (mins.z + maxs.z) * 0.5)
+    local contents = tonumber(util_PointContents(waterProbePos)) or 0
+    return bit_band(contents, WATER_MASK) ~= 0
+end
+
+function IW4.ShouldSimulate(ply, origin)
     if not IW4.Enabled() or not ply:Alive() or ply:InVehicle() then return false end
-    if ply:GetObserverMode() ~= OBS_MODE_NONE or ply:WaterLevel() >= 2 then return false end
+    if ply:GetObserverMode() ~= OBS_MODE_NONE or InDeepWater(ply, origin) then return false end
     local moveType = ply:GetMoveType()
     if moveType == MOVETYPE_WALK then return true end
     if moveType == MOVETYPE_LADDER then return bit_band(ply:GetDTInt(16), 0x8) ~= 0 end

@@ -386,7 +386,7 @@ hook.Add("SetupMove", "IW4_SetupMove", function(ply, mv, cmd)
     local context = contexts[ply]
     if context ~= nil then context.active = false end
 
-    if not IW4.ShouldSimulate(ply) then
+    if not IW4.ShouldSimulate(ply, mv:GetOrigin()) then
         Pmove.Release(ply)
         return
     end
