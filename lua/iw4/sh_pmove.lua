@@ -386,8 +386,17 @@ hook.Add("SetupMove", "IW4_SetupMove", function(ply, mv, cmd)
     local context = contexts[ply]
     if context ~= nil then context.active = false end
 
-    if not IW4.ShouldSimulate(ply, mv:GetOrigin()) then
+    local origin = mv:GetOrigin()
+    if not IW4.ShouldSimulate(ply, origin) then
         Pmove.Release(ply)
+        return
+    end
+    if IW4.NeedsWaterSync(ply, origin) then
+        local saved = ply.IW4Saved
+        if saved ~= nil then
+            ply:SetFriction(saved.friction)
+            ply:SetGravity(saved.gravity)
+        end
         return
     end
     TakeOver(ply)
@@ -420,7 +429,6 @@ hook.Add("SetupMove", "IW4_SetupMove", function(ply, mv, cmd)
     ps.commandTime = now
     local frametime = FrameTime()
     local wep = ply:GetActiveWeapon()
-    local origin = mv:GetOrigin()
     local vel = mv:GetVelocity()
     local gravity = DVAR.g_gravity
 

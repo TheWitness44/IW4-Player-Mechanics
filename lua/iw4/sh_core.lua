@@ -211,13 +211,26 @@ function IW4.SetFlag(flags, flag, on)
     return bit_band(flags, bit_bnot(flag))
 end
 
+local function PointInWater(x, y, z)
+    waterProbePos:SetUnpacked(x, y, z)
+    local contents = tonumber(util_PointContents(waterProbePos)) or 0
+    return bit_band(contents, WATER_MASK) ~= 0
+end
+
 local function InDeepWater(ply, origin)
     if ply:WaterLevel() >= 2 then return true end
     local pos = origin or ply:GetPos()
     local mins, maxs = ply:GetHull()
-    waterProbePos:SetUnpacked(pos.x, pos.y, pos.z + (mins.z + maxs.z) * 0.5)
-    local contents = tonumber(util_PointContents(waterProbePos)) or 0
-    return bit_band(contents, WATER_MASK) ~= 0
+    return PointInWater(pos.x, pos.y, pos.z + (mins.z + maxs.z) * 0.5)
+end
+
+function IW4.NeedsWaterSync(ply, origin)
+    local wl = ply:WaterLevel()
+    if wl >= 2 then return false end
+    local pos = origin or ply:GetPos()
+    local mins = ply:GetHull()
+    local feetInWater = PointInWater(pos.x, pos.y, pos.z + mins.z + 1)
+    return (wl == 0 and feetInWater) or (wl == 1 and not feetInWater)
 end
 
 function IW4.ShouldSimulate(ply, origin)
