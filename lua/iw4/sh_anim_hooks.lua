@@ -318,6 +318,7 @@ if SERVER then
     local BODY_HEIGHT = 40
     local bodyTrace = {
         mask = MASK_PLAYERSOLID,
+        collisiongroup = COLLISION_GROUP_PLAYER,
         mins = Vector(-BODY_RADIUS, -BODY_RADIUS, 0),
         maxs = Vector(BODY_RADIUS, BODY_RADIUS, BODY_HEIGHT),
         output = {}

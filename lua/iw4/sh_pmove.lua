@@ -548,18 +548,68 @@ hook.Add("SetupMove", "IW4_SetupMove", function(ply, mv, cmd)
     IW4.SaveState(ply, ps)
 end)
 
+local punchAng = Angle()
+local punchVel = Angle()
+
+local function DecayPunchAngle(ply, dt)
+    local ang = ply:GetViewPunchAngles()
+    local vel = ply:GetViewPunchVelocity()
+    local ap, ay, ar = ang.p, ang.y, ang.r
+    local vp, vy, vr = vel.p, vel.y, vel.r
+    if (ap * ap + ay * ay + ar * ar) > 0.001 or (vp * vp + vy * vy + vr * vr) > 0.001 then
+        ap = ap + vp * dt
+        ay = ay + vy * dt
+        ar = ar + vr * dt
+
+        local damping = 1 - 9 * dt
+        if damping < 0 then damping = 0 end
+        vp = vp * damping
+        vy = vy * damping
+        vr = vr * damping
+
+        local spring = 65 * dt
+        if spring > 2 then
+            spring = 2
+        elseif spring < 0 then
+            spring = 0
+        end
+        vp = vp - ap * spring
+        vy = vy - ay * spring
+        vr = vr - ar * spring
+
+        if ap > 89 then ap = 89 elseif ap < -89 then ap = -89 end
+        if ay > 179 then ay = 179 elseif ay < -179 then ay = -179 end
+        if ar > 89 then ar = 89 elseif ar < -89 then ar = -89 end
+
+        punchAng:SetUnpacked(ap, ay, ar)
+        punchVel:SetUnpacked(vp, vy, vr)
+        ply:SetViewPunchAngles(punchAng)
+        ply:SetViewPunchVelocity(punchVel)
+    elseif ap ~= 0 or ay ~= 0 or ar ~= 0 or vp ~= 0 or vy ~= 0 or vr ~= 0 then
+        punchAng:SetUnpacked(0, 0, 0)
+        punchVel:SetUnpacked(0, 0, 0)
+        ply:SetViewPunchAngles(punchAng)
+        ply:SetViewPunchVelocity(punchVel)
+    end
+end
+
 hook.Add("Move", "IW4_Move", function(ply, mv)
     local context = contexts[ply]
     if context == nil or not context.active then return end
-    if context.mantle then return true end
+    local frametime = FrameTime()
+    if context.mantle then
+        DecayPunchAngle(ply, frametime)
+        return true
+    end
     if context.ladder then
-        Ladder.Collide(ply, context.ps, mv, context.ground, context.startOnGround, FrameTime())
+        DecayPunchAngle(ply, frametime)
+        Ladder.Collide(ply, context.ps, mv, context.ground, context.startOnGround, frametime)
         return true
     end
     if not context.iw4Move then return end
 
+    DecayPunchAngle(ply, frametime)
     local ps = context.ps
-    local frametime = FrameTime()
     local origin, vel = mv:GetOrigin(), mv:GetVelocity()
     local height = Stance.HullHeight(ps)
     local walking = context.startOnGround and not context.jumped

@@ -1,5 +1,7 @@
 local IW4 = IW4
 
+local IsValid = IsValid
+local hook_Run = hook.Run
 local math_abs = math.abs
 local math_sqrt = math.sqrt
 local table_sort = table.sort
@@ -15,10 +17,22 @@ IW4.Slide = Slide
 local MAX_PLANES = 8
 local MAX_BUMPS = 4
 
-local traceData = {mask = MASK_PLAYERSOLID}
+local traceData = {mask = MASK_PLAYERSOLID, collisiongroup = COLLISION_GROUP_PLAYER}
 local traceResult = {}
 traceData.output = traceResult
 local traceStart, traceEnd = Vector(), Vector()
+local tracePly = NULL
+local tracePlyCustom = false
+
+local function TraceFilter(ent)
+    if ent == tracePly then return false end
+    if (tracePlyCustom or ent:GetCustomCollisionCheck()) and hook_Run("ShouldCollide", tracePly, ent) == false then
+        return false
+    end
+    return true
+end
+
+traceData.filter = TraceFilter
 
 local function Trace(ply, sx, sy, sz, ex, ey, ez, mins, maxs)
     traceStart:SetUnpacked(sx, sy, sz)
@@ -27,8 +41,16 @@ local function Trace(ply, sx, sy, sz, ex, ey, ez, mins, maxs)
     traceData.endpos = traceEnd
     traceData.mins = mins
     traceData.maxs = maxs
-    traceData.filter = ply
+    tracePly = ply
+    if IsValid(ply) then
+        traceData.collisiongroup = ply:GetCollisionGroup()
+        tracePlyCustom = ply:GetCustomCollisionCheck()
+    else
+        traceData.collisiongroup = COLLISION_GROUP_PLAYER
+        tracePlyCustom = false
+    end
     util_TraceHull(traceData)
+    tracePly = NULL
     return traceResult
 end
 

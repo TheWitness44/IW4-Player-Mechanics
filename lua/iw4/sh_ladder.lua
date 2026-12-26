@@ -40,7 +40,7 @@ traceData.output = traceResult
 local probeMins, probeMaxs = Vector(), Vector()
 local probeStart, probeEnd = Vector(), Vector()
 
-local wallTraceData = {mask = MASK_PLAYERSOLID}
+local wallTraceData = {mask = MASK_PLAYERSOLID, collisiongroup = COLLISION_GROUP_PLAYER}
 local wallTraceResult = {}
 wallTraceData.output = wallTraceResult
 local wallStart, wallEnd = Vector(), Vector()

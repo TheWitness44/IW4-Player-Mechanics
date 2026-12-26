@@ -71,7 +71,7 @@ local AngleDelta = IW4.AngleDelta
 local VecToPitch = IW4.VecToPitch
 local PitchForYawOnNormal = IW4.PitchForYawOnNormal
 
-local traceData = {mask = MASK_PLAYERSOLID}
+local traceData = {mask = MASK_PLAYERSOLID, collisiongroup = COLLISION_GROUP_PLAYER}
 local traceResult = {}
 traceData.output = traceResult
 

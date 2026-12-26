@@ -90,7 +90,7 @@ local function FindTransition(startZ, ledgeZ)
     return best
 end
 
-local traceData = {mask = MASK_PLAYERSOLID}
+local traceData = {mask = MASK_PLAYERSOLID, collisiongroup = COLLISION_GROUP_PLAYER}
 local traceResult = {}
 traceData.output = traceResult
 local mins, maxs = Vector(), Vector()
